@@ -1,0 +1,1 @@
+Checked against commit [dfc921c](https://github.com/Fracital/holyWisp/commit/dfc921cf77652762b61e72c8be81a09638a602ca) on `master` of [Fracital/holyWisp](https://github.com/Fracital/holyWisp). Where a page and the code disagree, the code is right.
