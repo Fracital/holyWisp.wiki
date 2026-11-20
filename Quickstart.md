@@ -6,7 +6,7 @@ Pick one. All of them give you the same `holywisp` server. The tarball and a sou
 
 | You have | Get | What you get |
 | --- | --- | --- |
-| x86_64 or arm64 Linux with glibc 2.35 or newer | the release tarball | `holywisp`, `holywisp-client`, `README.md` and an annotated `holywisp.conf` |
+| x86_64 or arm64 Linux with glibc 2.34 or newer and `libcrypt.so.1` (`libxcrypt-compat` on Fedora) | the release tarball | `holywisp`, `holywisp-client`, `README.md` and an annotated `holywisp.conf` |
 | Debian 12+ or Ubuntu 22.04+ (amd64), Fedora 41+ (x86_64) | the `.deb` or `.rpm` | the server as a sandboxed systemd service, see [Install and run](Install-and-run) |
 | Node.js 20+ on Linux, macOS or Windows | `npm install holywisp` | the server binary inside the package, see [Node package](Node-package) |
 | a C compiler and CMake | the source | both binaries, see [Building from source](Building-from-source) |
@@ -51,7 +51,7 @@ On macOS or Windows, `npm install holywisp` in an empty directory puts a server 
 
 It runs in the foreground and logs to standard error. Ctrl-C (SIGINT) or SIGTERM stops it. With no `--workers` it starts one worker thread per CPU.
 
-**Pass `--host 127.0.0.1`.** The binary's own default for `host` is empty, which listens on every interface. The tarball's `holywisp.conf` also leaves `host` empty. The `.deb`/`.rpm` config and the Node package bind `127.0.0.1` by default.
+**Pass `--host 127.0.0.1`.** The binary's own default for `host` is empty, which listens on every interface. The tarball's `holywisp.conf`, the `.deb`/`.rpm` config and the Node package bind `127.0.0.1`.
 
 Check it from another terminal:
 

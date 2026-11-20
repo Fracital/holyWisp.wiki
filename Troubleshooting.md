@@ -215,7 +215,7 @@ Stop the one you did not mean to run.
 
 ## The server is killed under load
 
-The packaged unit caps the process at `MemoryMax=1G`, while the packaged config allows `server-queue-max = 4294967296` (4 GiB) of queued bytes across all clients. On a busy server the kernel ends the process inside its cgroup (the journal shows an `oom-kill` for `holywisp.service`) before that budget ever pauses anyone, and systemd restarts it after 2 s. Set `server-queue-max` well under `MemoryMax`, or raise `MemoryMax` with `sudo systemctl edit holywisp`.
+The packaged unit caps the process at `MemoryMax=1G`. The packaged config keeps `server-queue-max` at 512 MiB under it, but a config that raises the budget toward the cap, or one copied from elsewhere with the binary's 4 GiB default, lets the kernel end the process inside its cgroup (the journal shows an `oom-kill` for `holywisp.service`) before the budget pauses anyone, and systemd restarts it after 2 s. Keep `server-queue-max` at about half of `MemoryMax`, or raise both with `sudo systemctl edit holywisp`.
 
 ## Windows and macOS
 

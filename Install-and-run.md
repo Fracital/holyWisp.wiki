@@ -15,7 +15,7 @@ Every push to `master` rebuilds the rolling prerelease `latest`; a `v*` tag make
 | `holywisp-<version>.tgz` | the npm package, Node.js 20+ (see [Node package](Node-package)) |
 | `SHA256SUMS` | checksums of all of the above |
 
-At the time of writing `<version>-<rev>` is `0.5.4-2`. `<version>` is the project version in `CMakeLists.txt`; `<rev>` is the packaging revision (`pkg_release` in [`deploy/package.sh`](https://github.com/Fracital/holyWisp/blob/master/deploy/package.sh)), raised when the packaging changes without a new version. The `.deb` and `.rpm` are built for x86_64 only; on arm64, use the tarball.
+At the time of writing `<version>-<rev>` is `0.5.4-3`. `<version>` is the project version in `CMakeLists.txt`; `<rev>` is the packaging revision (`pkg_release` in [`deploy/package.sh`](https://github.com/Fracital/holyWisp/blob/master/deploy/package.sh)), raised when the packaging changes without a new version. The `.deb` and `.rpm` are built for x86_64 only; on arm64, use the tarball.
 
 The URL `https://github.com/Fracital/holyWisp/releases/download/latest/<file>` always points at the newest `master` build. The package file names carry the version, so a script that downloads a package by name breaks when the version changes; the tarball names do not.
 
@@ -29,8 +29,8 @@ sha256sum --check --ignore-missing SHA256SUMS
 ## Install the .deb (Debian, Ubuntu)
 
 ```sh
-curl -fsSLO https://github.com/Fracital/holyWisp/releases/download/latest/holywisp_0.5.4-2_amd64.deb
-sudo apt install ./holywisp_0.5.4-2_amd64.deb
+curl -fsSLO https://github.com/Fracital/holyWisp/releases/download/latest/holywisp_0.5.4-3_amd64.deb
+sudo apt install ./holywisp_0.5.4-3_amd64.deb
 sudo systemctl status holywisp
 ```
 
@@ -45,14 +45,14 @@ So after `apt install` the server is running and listens on `127.0.0.1:6001`. In
 The client is a separate package:
 
 ```sh
-curl -fsSLO https://github.com/Fracital/holyWisp/releases/download/latest/holywisp-client_0.5.4-2_amd64.deb
-sudo apt install ./holywisp-client_0.5.4-2_amd64.deb
+curl -fsSLO https://github.com/Fracital/holyWisp/releases/download/latest/holywisp-client_0.5.4-3_amd64.deb
+sudo apt install ./holywisp-client_0.5.4-3_amd64.deb
 ```
 
 ## Install the .rpm (Fedora)
 
 ```sh
-sudo dnf install https://github.com/Fracital/holyWisp/releases/download/latest/holywisp-0.5.4-2.fc41.x86_64.rpm
+sudo dnf install https://github.com/Fracital/holyWisp/releases/download/latest/holywisp-0.5.4-3.fc41.x86_64.rpm
 sudo systemctl enable --now holywisp
 sudo systemctl status holywisp
 ```
@@ -62,7 +62,7 @@ The `%pre` script creates the `wisp` group and user (shell `/sbin/nologin`) if t
 The client:
 
 ```sh
-sudo dnf install https://github.com/Fracital/holyWisp/releases/download/latest/holywisp-client-0.5.4-2.fc41.x86_64.rpm
+sudo dnf install https://github.com/Fracital/holyWisp/releases/download/latest/holywisp-client-0.5.4-3.fc41.x86_64.rpm
 ```
 
 ## What the server package installs
@@ -150,7 +150,7 @@ What follows from it:
 - `udp-warp-marks` needs `CAP_NET_ADMIN`, added the same way. Without it the server starts anyway, logs an ERROR and sends UDP unmarked ([Proxies and WARP](Proxies-and-WARP)).
 - Twisp terminal streams work inside the sandbox: `@system-service` has the calls a pseudo-terminal needs, and whatever the shell runs inherits the same restrictions. Twisp is off unless you turn it on ([Security and limits](Security-and-limits)).
 
-**The unit caps memory at 1 GiB, and `server-queue-max` defaults to 4 GiB.** If clients and remotes queue more than the cgroup allows, the kernel kills the server inside it and systemd restarts it 2 s later. Every connection is lost. On a busy relay, either set `server-queue-max` (and `server-queue-max-per-ip`) below `MemoryMax` or raise `MemoryMax` in a drop-in.
+The unit caps memory at 1 GiB (`MemoryMax=1G`), and the packaged config sets `server-queue-max` to 512 MiB and `server-queue-max-per-ip` to 128 MiB, so the queue budget pauses clients before the cgroup is full. The other half of the cap is for what the budget does not count: read buffers, relay pipes and the kernel's socket buffers, which are charged to the same cgroup. If the kernel does kill the server inside it, systemd restarts it 2 s later and every connection is lost. To give a busy relay more, raise the two together in a drop-in (`sudo systemctl edit holywisp`, for example `MemoryMax=4G` with a 2 GiB `server-queue-max`). The binary's own default for `server-queue-max` is 4 GiB.
 
 A drop-in for a privileged port and more memory:
 
@@ -199,7 +199,7 @@ The binary needs nothing but its config and a writable directory for the reputat
 
 Every key is also a `--key value` flag, and flags override the file ([Configuration](Configuration)). SIGINT and SIGTERM stop the server cleanly. It exits 0 after a clean stop, 1 when the config is refused or the server cannot start (the reason is logged first), and 2 when the command line or the config file cannot be parsed.
 
-The tarball's `holywisp.conf` leaves `host` empty (all interfaces) and sets `reputation-store = ./data/reputation.json`, relative to the directory you start it from; the server creates `./data/` itself. Set `host = 127.0.0.1` unless the server should be reachable from other machines.
+The tarball's `holywisp.conf` sets `host = 127.0.0.1` and `reputation-store = ./data/reputation.json`, relative to the directory you start it from; the server creates `./data/` itself. Set `host` to an interface address, or leave it empty for all of them, when the server should be reachable from other machines.
 
 A program that starts `holywisp` as a child can set `stop-on-stdin-eof = on` and hold a pipe on its standard input: the server then stops when the parent goes away, even after a `kill -9`. The [Node package](Node-package) does this. Leave it off under systemd, where standard input is `/dev/null` and the server would stop at once.
 
@@ -243,7 +243,7 @@ Linux is the platform holyWisp is built and tuned for: epoll, `accept4`, `eventf
 | Reset close toward the remote | yes | plain close | plain close |
 | `holywisp-client` | yes | yes | not built |
 
-The release tarballs are built on Ubuntu 22.04 and link glibc dynamically, so they need glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later). The `.deb` is built on Debian 12 and the `.rpm` on Fedora 41. The tarballs also link `libcrypt.so.1`, which is what Debian and Ubuntu ship. Fedora, RHEL and Arch ship `libcrypt.so.2` by default; if the tarball's binary fails with `libcrypt.so.1: cannot open shared object file`, install `libxcrypt-compat`, or use the `.rpm`, or build from source. The Linux binaries in the npm package are static (musl) and run on any distribution, glibc or musl.
+The release tarballs are built on Ubuntu 22.04 and link glibc dynamically, and need glibc 2.34 or newer. The `.deb` is built on Debian 12 and runs on Ubuntu 22.04 and later; the `.rpm` is built on Fedora 41, needs glibc 2.38 and is for Fedora 41 and later, not RHEL 9. The tarballs also link `libcrypt.so.1`, which is what Debian and Ubuntu ship. Fedora, RHEL and Arch ship `libcrypt.so.2` by default; if the tarball's binary fails with `libcrypt.so.1: cannot open shared object file`, install `libxcrypt-compat`, or use the `.rpm`, or build from source. The Linux binaries in the npm package are static (musl) and run on any distribution, glibc or musl.
 
 ## Troubleshooting
 

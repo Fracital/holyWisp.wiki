@@ -284,10 +284,10 @@ make packages                    # or: bash deploy/package.sh all
 Output goes to `build/packages/`. On a Fedora 44 host with both `dpkg-deb` and `rpmbuild` installed, `make packages` took 8 seconds and wrote:
 
 ```
-holywisp_0.5.4-2_amd64.deb
-holywisp-client_0.5.4-2_amd64.deb
-holywisp-0.5.4-2.fc44.x86_64.rpm
-holywisp-client-0.5.4-2.fc44.x86_64.rpm
+holywisp_0.5.4-3_amd64.deb
+holywisp-client_0.5.4-3_amd64.deb
+holywisp-0.5.4-3.fc44.x86_64.rpm
+holywisp-client-0.5.4-3.fc44.x86_64.rpm
 ```
 
 The `.rpm` carries the dist tag of the machine that built it (`fc44` here, `fc41` in CI) and links that machine's glibc, so build it on the oldest release you want to install it on. CI builds the `.deb` in a `debian:12` container and the `.rpm` in `fedora:41`.
