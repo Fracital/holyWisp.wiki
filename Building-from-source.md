@@ -6,7 +6,7 @@ holyWisp is C11 with no dependencies beyond libc and pthreads. CMake compiles it
 | --- | --- | --- |
 | CMake | 3.20 or newer | every build |
 | GCC or Clang | GCC 12 or newer; Clang | every build. GCC 11 cannot build it: the ChaCha20 and Poly1305 kernels in `src/common/aead.c` use `__builtin_shufflevector`, which GCC has from 12 |
-| `crypt(3)` headers | `libcrypt-dev` (Debian, Ubuntu), `libxcrypt-devel` (Fedora, RHEL) | Linux builds: password hashes. `forkpty(3)` for Twisp comes from glibc's `libutil` |
+| `crypt(3)` headers | `libcrypt-dev` (Debian, Ubuntu), `libxcrypt-devel` (Fedora, RHEL) | Linux builds: password hashes, linked into the server alone (`src/common/sys_linux_crypt.c`), so `holywisp-client` does not need libcrypt to run. `forkpty(3)` for Twisp comes from glibc's `libutil` |
 | Ninja | any | optional. The Makefile uses it when it is on the `PATH`, Unix Makefiles otherwise; the CMake presets require it |
 | clang-format, clang-tidy | 22.1.8, the version CI pins | `make format`, `make check-format`, `make tidy` |
 | zig | 0.17.1, the version CI pins | `make npm`, `make test-windows` |
@@ -163,12 +163,12 @@ make test           # Debug, under ASan and UBSan
 make test-release   # the same tests, optimised
 ```
 
-Both run 35 CTest entries: 32 test binaries and three runs of `holywisp --check-config` (the shipped `deploy/holywisp.conf` and `holywisp.conf.example` must pass, and a config that breaks a rule across keys must be refused). The tail of a passing run:
+Both run 36 CTest entries: 32 test binaries and four runs of `holywisp --check-config` (the shipped `deploy/holywisp.conf` and `holywisp.conf.example` must pass, a config that breaks a rule across keys must be refused, and so must a `policy-file` that does not exist). The tail of a passing run (timed before the fourth check was added):
 
 ```
-35/35 Test #35: test_client ......................   Passed    1.84 sec
+36/36 Test #36: test_client ......................   Passed    1.84 sec
 
-100% tests passed, 0 tests failed out of 35
+100% tests passed, 0 tests failed out of 36
 
 Total Test time (real) =  85.20 sec
 ```
@@ -284,10 +284,10 @@ make packages                    # or: bash deploy/package.sh all
 Output goes to `build/packages/`. On a Fedora 44 host with both `dpkg-deb` and `rpmbuild` installed, `make packages` took 8 seconds and wrote:
 
 ```
-holywisp_0.5.4-3_amd64.deb
-holywisp-client_0.5.4-3_amd64.deb
-holywisp-0.5.4-3.fc44.x86_64.rpm
-holywisp-client-0.5.4-3.fc44.x86_64.rpm
+holywisp_0.5.4-4_amd64.deb
+holywisp-client_0.5.4-4_amd64.deb
+holywisp-0.5.4-4.fc44.x86_64.rpm
+holywisp-client-0.5.4-4.fc44.x86_64.rpm
 ```
 
 The `.rpm` carries the dist tag of the machine that built it (`fc44` here, `fc41` in CI) and links that machine's glibc, so build it on the oldest release you want to install it on. CI builds the `.deb` in a `debian:12` container and the `.rpm` in `fedora:41`.
@@ -295,11 +295,11 @@ The `.rpm` carries the dist tag of the machine that built it (`fc44` here, `fc41
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `HW_VERSION` | the `project(holyWisp VERSION ...)` in `CMakeLists.txt` | package version; ignored unless it starts with a digit |
-| `HW_PKG_RELEASE` | `2` | the `.deb` revision and the `.rpm` `Release` |
+| `HW_PKG_RELEASE` | `4` (`pkg_release` in the script) | the `.deb` revision and the `.rpm` `Release` |
 | `GENERATOR` | `Ninja` | CMake generator for the package build |
 | `DEB_BUILD_MAINT_OPTIONS` | `hardening=+all` | passed to `dpkg-buildflags` |
 
-For the `.deb`, the script builds the binaries in `build/pkg`. Where `dpkg-buildflags` is installed (Debian, Ubuntu) it adds the flags that gives and strips the debug sections they bring; elsewhere the binaries have the project's own flags only. The `.rpm` is built by `rpmbuild` from a source tarball of the working tree under `%cmake`, which applies the distribution's flags. Both packages are made from the working tree as it is, uncommitted changes included.
+For the `.deb`, the script builds the binaries in `build/pkg`. Each package's `Depends` is read from its binary with `objdump` (binutils): `libc6 (>= X)`, where X is the newest `GLIBC_` symbol version the binary uses, and `libcrypt1 (>= 1:4.1.0)` only for a binary that links libcrypt, which is the server's alone. Where `dpkg-buildflags` is installed (Debian, Ubuntu) it adds the flags that gives and strips the debug sections they bring; elsewhere the binaries have the project's own flags only. The `.rpm` is built by `rpmbuild` from a source tarball of the working tree under `%cmake`, which applies the distribution's flags. Both packages are made from the working tree as it is, uncommitted changes included.
 
 After changing the packaging or the unit, check that the sandbox still rates "OK":
 

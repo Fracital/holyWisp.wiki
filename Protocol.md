@@ -118,7 +118,7 @@ The rules for a CONNECT, in the order the server applies them:
 | CONNECT | Answer |
 | --- | --- |
 | on stream 0 | nothing at all: a CLOSE on stream 0 would end the connection |
-| hostname empty, over 255 bytes, or holding a NUL | CLOSE `0x41` |
+| hostname empty, over 255 bytes (over 4096 for a Twisp command line), or holding a NUL | CLOSE `0x41` |
 | for an id that is already open | the open stream is closed `0x41`, and nothing new opens |
 | the connection already has `max-streams-per-conn` streams | CLOSE `0x49`, nothing else held against the client |
 | Twisp (`0x03`) | the Twisp gate, see [Twisp terminal streams](#twisp-terminal-streams) |
@@ -243,12 +243,13 @@ Server frames are never masked. Fragmented binary messages are reassembled up to
 
 Twisp runs a command on a pseudo-terminal and relays it as a stream, as wispurr's terminal streams do. It is a remote shell: the command line is the client's, it runs as the server's user, and nothing in the config narrows what it may be. It is off unless `enable-twisp = on`, and the server refuses to start with it unless `enable-v2` is on and at least one `password-user` exists. Windows has no pseudo-terminal, so it refuses `enable-twisp` outright.
 
-A client opens one with a CONNECT of stream type `0x03`. The hostname field holds the command line, at most 255 bytes like any hostname; the port is ignored. The line is split as a shell would split it (single quotes literal, double quotes with backslash escapes, a bare backslash escaping the next character), up to 64 arguments, with no variable or glob expansion. `argv[0]` is looked up on `PATH`, and the child gets `TERM=xterm-256color` and none of the server's descriptors.
+A client opens one with a CONNECT of stream type `0x03`. The hostname field holds the command line, up to 4096 bytes with no NUL (a TCP or UDP hostname stays at 255), and the host character rules do not apply to it; the port is ignored. The line is split as a shell would split it (single quotes literal, double quotes with backslash escapes, a bare backslash escaping the next character), up to 64 arguments, with no variable or glob expansion. `argv[0]` is looked up on `PATH`, and the child gets `TERM=xterm-256color` and none of the server's descriptors.
 
 | Twisp CONNECT | Answer |
 | --- | --- |
 | `enable-twisp = off` | CLOSE `0x48`, not scored |
 | a v1 client, or a v2 client that did not authenticate | CLOSE `0x48`, a `twispNoAuth` reputation event (40 points) |
+| over `max-connects-per-source-per-second`, counted with the client's TCP and UDP CONNECTs | CLOSE `0x49`, a violation and a `burstRate` event |
 | an empty command, or an unmatched quote | CLOSE `0x41` |
 | the terminal could not be made | CLOSE `0x03` |
 
@@ -266,6 +267,8 @@ Any request that is not a WebSocket upgrade is answered as plain HTTP, always wi
 | `GET /` with `serve-webclient = on` (default) | 200, the built-in browser client |
 | anything else | 200 with `non-ws-response` (a one-line notice), or 426 when it is empty |
 | a malformed head | 400 `bad request` |
+
+A path matches alone or followed by a query string: `GET /health?probe=1` is `/health` and `GET /?q=1` is the web client, while `/healthz`, `/health/x` and `/x?/health` are anything else.
 
 Malformed means anything that would make the parsed headers differ from what was sent: more than 48 headers, a name that is not a token, a continuation line, a NUL or bare CR in a value, or a head over 8 KiB.
 

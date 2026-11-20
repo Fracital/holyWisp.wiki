@@ -232,7 +232,7 @@ Every name is resolved on a pool of `resolver-threads` (default 4) threads, neve
 
 | Key | Default | Range or values | Meaning |
 | --- | --- | --- | --- |
-| `dns-server` | none: the system resolver (`getaddrinfo`) | `ADDR`, `ADDR:PORT`, `[V6]:PORT`, up to 8 | Use the built-in client instead: it asks A and AAAA at once over UDP, server by server |
+| `dns-server` | none: the system resolver (`getaddrinfo`) | `ADDR`, `ADDR:PORT`, `[V6]`, `[V6]:PORT`, up to 8 | Use the built-in client instead: it asks A and AAAA at once over UDP, server by server |
 | `dns-timeout-ms` | 3000 | 100 to 60000 | Per server, for both questions, with `dns-server` |
 | `dns-ttl-s` | 120 | 0 to 604800 | Longest a positive answer is cached; a shorter record TTL wins; 0 turns the cache off |
 | `dns-negative-ttl-s` | 10 | 0 to 604800 | How long a failed lookup is cached (temporary failures are not) |
@@ -240,7 +240,13 @@ Every name is resolved on a pool of `resolver-threads` (default 4) threads, neve
 | `resolver-threads` | 4 | 1 to 256 | Threads that run lookups |
 | `max-pending-lookups-per-ip` | 128 | 0 to 16777216 | Lookups one client address may have in the resolver at once; one more is closed `0x49` and counts as a violation (0: no limit) |
 
-A `dns-server` must be an IP address, with port 53 unless given. Answers from `getaddrinfo` carry no TTL, so they are cached for `dns-ttl-s`. The resolver's threads go to client addresses in turn, and one address never holds all of them, so a client asking for names that never resolve delays another client's lookup by at most one lookup. A stream that is still resolving when `connect-timeout-ms` runs out is closed `0x42`.
+A `dns-server` must be an IP address, IPv6 in brackets, with an optional port from 1 to 65535 (53 unless given). Anything else, a name such as `dns.google`, a bare `::1` or `127.0.0.1:0`, is refused at its line: the server does not start and `--check-config` fails, rather than send the lookups to the system resolver or to the other servers alone:
+
+```
+holywisp: /etc/holywisp/holywisp.conf:40: dns-server: 'dns.google' is not an IP address with an optional port (1.1.1.1, 1.1.1.1:53, [2606:4700:4700::1111]:53)
+```
+
+Answers from `getaddrinfo` carry no TTL, so they are cached for `dns-ttl-s`. The resolver's threads go to client addresses in turn, and one address never holds all of them, so a client asking for names that never resolve delays another client's lookup by at most one lookup. A stream that is still resolving when `connect-timeout-ms` runs out is closed `0x42`.
 
 Addresses are then dialled one at a time in `dns-order`. While an address of the other family is still to be tried, one connect gets at most `family-fallback-ms` (3000) instead of `connect-timeout-ms`. Through a proxy there is one dial, to the proxy.
 
@@ -261,7 +267,7 @@ The edge's addresses, router configuration and host names are not public.
 
 The keys on this page, with their defaults and ranges, are in the [Where streams go](Configuration#where-streams-go) and [DNS](Configuration#dns) tables on Configuration, and the rules between them under [Rules across keys](Configuration#rules-across-keys).
 
-`--check-config` checks every rule between these keys (both WARP keys or neither, `tcp-warp` needs its tunnels, `proxy-only-to` needs a proxy, the secret's length) and that the proxy's host resolves:
+`--check-config` checks every rule between these keys (both WARP keys or neither, `tcp-warp` needs its tunnels, `proxy-only-to` needs a proxy, the secret's length), every `dns-server`, and that the proxy's host resolves:
 
 ```
 holywisp: configuration refused: tcp-warp marks TCP dialled here, and with a proxy and no proxy-only-to there is none
@@ -278,7 +284,6 @@ holywisp: configuration refused: proxy-client-key needs a proxy or udp-warp-mark
 | Every directly dialled TCP stream closes `0x42` | `tcp-warp` with no usable state and `tcp-warp-fallback = refuse`: check `warpState` in `/stats` for `noCapability` or `stale`. |
 | `warpState.state` is `stale` | The router stopped rewriting the file; look at the router. |
 | WARNs about tunnels "with a mark not in udp-warp-marks ignored" | The router's state names marks you did not list. Add them, or fix the router. |
-| A `dns-server` seems to be ignored | It is not an IP address (or `[v6]:port`). The server logs `ignoring malformed dns-server` at start and uses the system resolver if none is left; `--check-config` does not catch this. |
 | A site sees two exit addresses | `warp-bypass-host` differs between holyWisp and the router, or the router and holyWisp disagree on the hash (regenerate the vectors). |
 
 [Troubleshooting](Troubleshooting) has the close reasons in general.

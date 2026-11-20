@@ -37,7 +37,7 @@ password-required = off
 - Booleans take `on`, `off`, `true`, `false`, `yes`, `no`, `1` and `0`.
 - Numbers are decimal integers, except `syn-signature-failed-ratio` (a decimal fraction) and `udp-warp-marks` (decimal or `0x` hex; a leading `0` makes a mark octal, so `030465` is not `30465`).
 - A value outside its range is an error, not clamped. The server reports the file, the line number and the key, and exits.
-- Keep every line to 1023 bytes or fewer. The reader takes 1023 bytes at a time, and the rest of a longer line is read as a line of its own, even the rest of a comment (in a policy file, a long line is an error instead).
+- A line may hold up to 1023 bytes, not counting its `\n` or `\r\n`. A longer one, a comment included, is an error with its line number (`holywisp.conf:12: line longer than 1023 bytes`), in the config file and in a policy file alike.
 
 An error names the file and line:
 
@@ -70,15 +70,20 @@ What it checks:
 
 - every value parses and is in range;
 - every rule across keys in [Rules across keys](#rules-across-keys);
+- every `dns-server` is an IP address with an optional port (a malformed one is refused at its line, as at a start);
 - the `proxy` URL parses and its host resolves (the message says only "proxy: its host does not resolve");
-- with `webtransport` on, `webtransport-cert` and `webtransport-key` load as a matching P-256 pair, and `webtransport-cert-dir` can be opened.
+- with `webtransport` on, `webtransport-cert` and `webtransport-key` load as a matching P-256 pair, and `webtransport-cert-dir` can be opened;
+- the `policy-file` loads, and the config's lists with the file's added still pass the rules across keys, as at a start. A failure is reported as `configuration refused: policy-file: ...`:
+
+```text
+$ holywisp --config /etc/holywisp/holywisp.conf --check-config
+holywisp: configuration refused: policy-file: /etc/holywisp/policy.conf:1: 'port' is not for a policy file (allow-host, block-host, allow-port, block-port, warp-bypass-host and allow-origin are)
+```
 
 What it does not check, because only a start finds out:
 
-- whether the address and port can be bound (another process holding the port passes the check);
-- whether the process may mark sockets (`udp-warp-marks` without `CAP_NET_ADMIN` starts anyway, with an error in the log);
-- `policy-file`. A missing or invalid policy file passes `--check-config`, but the server then refuses to start with `policy-file: ...` in the log. Check the file's lines yourself until this is fixed;
-- `dns-server` entries. A malformed one is skipped at start with a `dns: ignoring malformed dns-server` warning.
+- whether the address and port can be bound. Any process holding the port passes the check and then stops the start with `cannot start: Address already in use`, another `holywisp` included;
+- whether the process may mark sockets (`udp-warp-marks` without `CAP_NET_ADMIN` starts anyway, with an error in the log).
 
 Exit codes:
 
@@ -106,9 +111,9 @@ The configuration is read once. `systemctl reload` is refused, because the serve
 
 ### Policy file
 
-`policy-file = PATH` names a second file with more `allow-host`, `block-host`, `allow-port`, `block-port`, `warp-bypass-host` and `allow-origin` lines, in the config file's syntax. Its entries are added to the config's own entries for the same keys. Any other key is an error, and so is a line longer than 1022 bytes.
+`policy-file = PATH` names a second file with more `allow-host`, `block-host`, `allow-port`, `block-port`, `warp-bypass-host` and `allow-origin` lines, in the config file's syntax. Its entries are added to the config's own entries for the same keys. Any other key is an error, and so is a line longer than 1023 bytes.
 
-- It must load when the server starts, or the server does not start.
+- It must load when the server starts, or the server does not start. `--check-config` loads it the same way, so the check fails where the start would.
 - While the server runs, the maintenance thread looks at the file once a second (its inode, size and modification time). A changed file is read once it has looked the same for one more second, and every 60 seconds in any case.
 - The new lists apply to new upgrades and new streams. Open connections and streams are not touched.
 - A file that fails to load later (a bad line, another key, a list too full) or has gone is logged as an error, and the lists in force stay.
@@ -188,10 +193,10 @@ Multicast, unspecified, broadcast and reserved addresses have no `allow-*` key: 
 | --- | --- | --- | --- |
 | `enable-v2` | on | boolean | Answer a client that offers any `Sec-WebSocket-Protocol` with Wisp v2. Off: every client gets v1 |
 | `motd` | empty | up to 511 bytes | Message of the day, sent to v2 clients in INFO (extension `0x04`) |
-| `enable-twisp` | off | boolean | Terminal streams (a command run on a PTY). Needs `enable-v2`, a `password-user`, and a platform with PTYs (not Windows). A client must be v2 and logged in to open one. See [Security-and-limits](Security-and-limits) |
+| `enable-twisp` | off | boolean | Terminal streams (a command run on a PTY). Needs `enable-v2`, a `password-user`, and a platform with PTYs (not Windows). A client must be v2 and logged in to open one; its command line may be up to 4096 bytes. See [Security-and-limits](Security-and-limits) |
 | `stream-credit` | on | boolean | Offer stream credit (extension `0xE2`): the client grants each stream its download bytes |
 | `upload-credit` | on | boolean | Offer upload credit (extension `0xE4`): uploads are counted in bytes against grants from the server. Not offered when `stream-queue-max` has no room for a window beside one `max-message-size` packet; the server logs that at start |
-| `password-user` | none | `USER:PASS`, repeatable | A v2 login. `USER` is 1 to 63 bytes, `PASS` 1 to 127 bytes, at most 64 users. A `PASS` that starts with `$` is a `crypt(3)` hash (`$2b$`, `$6$`, `$y$`); anything else is plain text. An empty password is refused. Hashes are not supported on Windows |
+| `password-user` | none | `USER:PASS`, repeatable | A v2 login. `USER` is 1 to 63 bytes, `PASS` 1 to 127 bytes, at most 64 users. A `PASS` that starts with `$` is a `crypt(3)` hash (`$2b$`, `$6$`, `$y$`); anything else is plain text. An empty password is refused. A start refuses a hash the platform cannot check: any hash on Windows, and on macOS every `$id$` hash (`$5$`, `$6$`, `$y$`, `$2b$`) |
 | `password-required` | off | boolean | Clients must log in. A v1 upgrade is answered 426; a v2 client that sends no password is closed. Needs a `password-user` |
 
 ### The client's address and origin
@@ -203,7 +208,7 @@ Multicast, unspecified, broadcast and reserved addresses have no `allow-*` key: 
 | `parse-real-ip` | on | boolean | Read the client's address from a trusted proxy's header. Off: the socket peer is always the client |
 | `trusted-proxy` | none | address or CIDR, repeatable, up to 64 | Peers whose forwarding headers are believed |
 | `trusted-header` | `X-Forwarded-For` | header name, up to 63 bytes, repeatable, up to 8 | Adds a header to the list read from a trusted proxy. The first header on the list that the request carries is used |
-| `trusted-headers-reset` | not set | any value | Empties the header list at the point where it appears, so the `trusted-header` lines after it start from nothing. The value is ignored: `trusted-headers-reset = off` empties the list too. As a flag it runs after the whole file and empties the file's `trusted-header` entries as well |
+| `trusted-headers-reset` | off | boolean | `on` empties the header list at the point where it appears, so the `trusted-header` lines after it start from nothing; `off` does nothing. Any other value is a bad value. As a flag (`--trusted-headers-reset` alone is `true`) it runs after the whole file and empties the file's `trusted-header` entries as well |
 | `trusted-proxy-secret` | none | up to 127 bytes | A trusted proxy's headers count only when the request also carries `X-HolyWisp-Proxy-Secret` with this value. For a proxy on `127.0.0.1`, where any local process shares its address. Never logged |
 | `allow-origin` | none | `scheme://host[:port]`, repeatable, up to 32, each under 128 bytes | When the list has any entry, a browser upgrade whose `Origin` is not on it gets 403. A request with no `Origin` is let through. Compared without regard to case |
 
@@ -223,7 +228,7 @@ These apply only while `flood-protection` is on, except `ws-close-after-violatio
 | Key | Default | Values | What it does |
 | --- | --- | --- | --- |
 | `flood-protection` | on | boolean | Turns on every limit in this table |
-| `max-connects-per-source-per-second` | `500` | 0 to 16777216 | CONNECTs per client address per second; past it, `0x49` and a violation. 0 is off |
+| `max-connects-per-source-per-second` | `500` | 0 to 16777216 | CONNECTs per client address per second, terminal (Twisp) streams included; past it, `0x49` and a violation. 0 is off |
 | `max-connects-per-dest-per-second` | `100` | 0 to 16777216 | Connects to one resolved `ip:port` per second, all clients together; past it, `0x49` (not a violation). 0 is off |
 | `max-connects-per-dest-per-minute` | `3000` | 0 to 16777216 | The same per minute |
 | `max-in-flight-syns` | `4096` | 0 to 16777216 | TCP connects in progress, server-wide. 0 is unlimited |
@@ -244,10 +249,10 @@ These apply only while `flood-protection` is on, except `ws-close-after-violatio
 | --- | --- | --- | --- |
 | `reputation` | on | boolean | Score client addresses and destinations from 0 to 100 |
 | `reputation-store` | empty | path, up to 511 bytes | JSON file the scores are saved to and loaded from at start. Empty keeps them in memory only. The installed config uses `/var/lib/holywisp/reputation.json` |
-| `reputation-save-interval-s` | `30` | 0 to 86400 | How often the store is written. 0 never writes it |
+| `reputation-save-interval-s` | `30` | 0 to 86400 | How often the store is written. 0 never writes it, not even at stop |
 | `reputation-decay-per-hour` | `1` | 0 to 100 | Points a score loses per hour |
 | `reputation-evict-after-days` | `7` | 0 to 3650 | Drop an entry not seen for this long. 0 keeps entries |
-| `reputation-warn` | `21` | 0 to 100 | Lowest score of the warn tier. In this version the tier has no effect of its own: nothing is logged or limited for it. 0 disables the tier |
+| `reputation-warn` | `21` | 0 to 100 | Lowest score of the warn tier. The tier limits nothing: an address or a destination that rises into it gets one `warn` line in the log, as a rise into the throttle and strict tiers does. 0 disables the tier |
 | `reputation-throttle` | `51` | 0 to 100 | Score from which a client's connections may hold at most 16 streams (or `max-streams-per-conn`, when that is lower). 0 disables the tier |
 | `reputation-strict` | `81` | 0 to 100 | Score from which a client is refused at upgrade (403) and a destination at dial. 0 disables the tier |
 | `reputation-weight` | see below | `EVENT:N`, N from -100 to 100, repeatable | Points one event adds to a client address's score |
@@ -262,11 +267,11 @@ The event names and their default weights:
 | `twispNoAuth` | 40 | 0 |
 | `burstRate` | 5 | 5 |
 | `successfulStream` | -2 | 0 |
-| `requestKnownBadDest` | 2 | 0 |
+| `requestKnownBadDest` | 0 | 0 |
 | `authFailure` | 10 | 0 |
 | `protocolViolation` | 5 | 0 |
 
-`privateEgress` weighs 0 for clients on purpose: any web page can make its visitor's browser ask for a private address. In this version only `synSignature` is ever recorded against a destination, so the destination weights of `privateEgress` and `burstRate` have no effect, and no code raises `requestKnownBadDest`. [Security-and-limits](Security-and-limits) explains the tiers.
+`privateEgress` weighs 0 for clients on purpose: any web page can make its visitor's browser ask for a private address. `requestKnownBadDest` is recorded against the client when a destination at the strict tier is refused, and weighs 0 for the same reason (any page can make a browser ask for any destination); give it a weight with `reputation-weight = requestKnownBadDest:2`. In this version only `synSignature` is ever recorded against a destination, so the destination weights of `privateEgress` and `burstRate` have no effect. [Security-and-limits](Security-and-limits) explains the tiers.
 
 ### Where streams go
 
@@ -291,7 +296,7 @@ An upstream proxy and the WARP marks. [Proxies-and-WARP](Proxies-and-WARP) expla
 
 | Key | Default | Values | What it does |
 | --- | --- | --- | --- |
-| `dns-server` | system resolver | `ip`, `ip:port` or `[ipv6]:port`, up to 63 bytes, repeatable, up to 8 | Use the built-in DNS client against these servers instead of `getaddrinfo`. Port 53 when none is given. A malformed entry is skipped with a warning at start |
+| `dns-server` | system resolver | `ip`, `ip:port`, `[ipv6]` or `[ipv6]:port`, port 1 to 65535, up to 63 bytes, repeatable, up to 8 | Use the built-in DNS client against these servers instead of `getaddrinfo`. Port 53 when none is given. Anything else (a name, IPv6 without brackets, port 0) is a bad value at its line, so the server does not start and `--check-config` fails |
 | `dns-ttl-s` | `120` | 0 to 604800 | Longest time an answer is cached |
 | `dns-negative-ttl-s` | `10` | 0 to 604800 | How long a failed lookup is cached |
 | `dns-order` | `ipv4first` | `ipv4first`, `ipv6first`, `verbatim` | Order the resolved addresses are tried in |
@@ -319,7 +324,7 @@ An upstream proxy and the WARP marks. [Proxies-and-WARP](Proxies-and-WARP) expla
 | Key | Default | Values | What it does |
 | --- | --- | --- | --- |
 | `socket-buffer-size` | `0` | 0 to 1073741824 | `SO_RCVBUF` and `SO_SNDBUF` on client and remote TCP sockets. 0 leaves them to the kernel |
-| `client-recv-buffer` | `8388608` (8 MiB) | 0 to 1073741824 | With `socket-buffer-size` 0: `SO_RCVBUF` on client sockets, applied only when `net.core.rmem_max` lets the kernel grant at least 4 MiB (the kernel doubles the value, so `rmem_max` of 2097152 or more). The server logs at start when it is not applied. 0 is never |
+| `client-recv-buffer` | `8388608` (8 MiB) | 0 to 1073741824 | With `socket-buffer-size` 0: `SO_RCVBUF` on client sockets, applied only when `net.core.rmem_max` lets the kernel grant at least 4 MiB (the kernel doubles the value, so `rmem_max` of 2097152 or more). The server asks the kernel at start, by setting the buffer on a socket of its own and reading back the grant, so this works where `/proc/sys` is hidden (the unit's `ProcSubset=pid`). It logs at `info` when the buffer is not applied, and when the kernel caps it below the value asked for. 0 is never |
 | `connect-timeout-ms` | `15000` | 100 to 600000 | From CONNECT to connected, resolving and the proxy's handshake included |
 | `family-fallback-ms` | `3000` | 0 to 600000 | A connect attempt with an address of the other family still to try gives up after this. 0 uses the full `connect-timeout-ms` |
 | `handshake-timeout-ms` | `10000` | 100 to 600000 | Time a new connection has to finish its upgrade, and on v2 its INFO exchange |
@@ -366,7 +371,7 @@ A start and `--check-config` refuse these combinations. The message is what the 
 | --- | --- |
 | `conn-queue-max` below `stream-queue-max` | `conn-queue-max must be at least stream-queue-max` |
 | `password-required` with no `password-user` | `password-required needs at least one password-user` |
-| A `$` hash on a platform without `crypt(3)` (Windows) | `password-user 'NAME': this platform has no crypt(3) to check a hashed password with` |
+| A `$` hash the platform's `crypt(3)` cannot check (any hash on Windows; `$5$`, `$6$`, `$y$`, `$2b$` and other `$id$` hashes on macOS) | `password-user 'NAME': this platform's crypt(3) cannot check a password hashed with this method` |
 | `enable-twisp` with no `password-user` | `enable-twisp needs password auth: add a password-user` |
 | `enable-twisp` on a platform without PTYs (Windows) | `enable-twisp: this platform has no pseudo-terminals` |
 | `enable-twisp` with `enable-v2` off | `enable-twisp needs enable-v2` |

@@ -45,14 +45,14 @@ server.on("upgrade", (req, socket, head) => wisp.route(req, socket, head));
 | `start(workers = 1)` | Starts the server with that many worker threads (0 to 1024; 0 is one per CPU) and resolves once `/health` answers. Rejects with the server's own message if it refuses the config, with secrets replaced by `[redacted]`. Gives up after 10 s. |
 | `route(req, socket, head)` | Handler for the HTTP server's `upgrade` event. See [Who the client is](#who-the-client-is). |
 | `routeRequest(req, res)` | Answers `GET /webtransport.json` and returns `true`; returns `false` for anything else, or when `webTransport` is not set. |
-| `stats()` | Fetches `GET /stats` and returns it parsed. The fields are on [Stats and monitoring](Stats-and-monitoring). |
+| `stats()` | Fetches `GET /stats` and returns it parsed, as a `holyWispStats`. That type declares every field the server writes: connections by transport and per worker, streams and why they ended, bytes, refusals by cause, the queue budget, WARP and the upstream route, WebTransport and QUIC, the timing histograms and the version. The server only adds fields to it. The fields are on [Stats and monitoring](Stats-and-monitoring). |
 | `stop(timeoutMs = 10000)` | Asks the server to shut down (SIGTERM; on Windows, by closing its stdin) and sends SIGKILL if it has not exited in time. Cancels a pending restart. |
 | `kill()` | SIGKILL now. Cancels a pending restart. |
 | `isRunning`, `port`, `ports`, `pid` | State of the current server process. `ports` has one entry while running, none when stopped. |
 | `restarts` | How many times `autoRestart` has brought the server back since `start()`. |
 | `config` | The options as given, with `host` filled in. |
 
-The module also exports `holyWisp` as its default export, and the option types (`holyWispOptions`, `FloodProtectionConfig`, `ReputationConfig` and others).
+The module also exports `holyWisp` as its default export, the option types (`holyWispOptions`, `FloodProtectionConfig`, `ReputationConfig` and others) and the stats types (`holyWispStats`, with `holyWispStatsReasons` for the close-reason counts and `holyWispStatsHistogram` for a timing histogram).
 
 ## Who the client is
 
@@ -142,6 +142,10 @@ Everything else maps one to one:
 | `webTransport.congestionControl` (`"bbr"`, `"bbr2"`, `"newreno"`) | `webtransport-congestion-control` |
 
 Filter lists take arrays or objects (an object is read as its keys). Ports are numbers, `"8000-8999"` strings or `[low, high]` pairs. A hostname `*.example.com` matches subdomains.
+
+`idleTimeoutSeconds` (0, off) closes a connection that has no open stream and whose client has sent nothing for that long, with WebSocket code 1001. What the server sends does not count, and a connection with a stream open is never closed for it.
+
+`dnsServers` entries are IP addresses with an optional port: `1.1.1.1`, `1.1.1.1:53` or `[2606:4700:4700::1111]:53`. Anything else, a name or an IPv6 address without brackets, keeps the server from starting, and `start()` rejects with the server's message.
 
 `passwordUsers` is an object of user to password. A user name is 1 to 63 bytes without `:` or control characters, a password 1 to 127 bytes on one line; a value starting with `$` is a crypt(3) hash. `passwordAuth` defaults to true when `passwordUsers` has entries, and `false` ignores them.
 
@@ -240,7 +244,7 @@ The server's lines keep the level they were written at; a line that is not a log
 | `darwin-x64`, `darwin-arm64` | Included, for macOS 13 and newer. A development port. |
 | `win32-x64`, `win32-arm64` | Included, for Windows 10 and newer. A development port. |
 
-Production is Linux. The macOS and Windows builds run the same code over kqueue and Winsock's `select`, copy payloads where Linux uses `splice`, and have their workers share one listening socket. On Windows `start()` refuses `enableTwisp` (no pseudo-terminal) and a hashed `passwordUsers` value (no crypt), with the server's own message. The Linux binaries' musl crypt knows `$1$`, `$2a$`/`$2b$`, `$5$` and `$6$` but not yescrypt (`$y$`); macOS's knows none of them. A hash the library does not know never matches, so use plain passwords while developing on a Mac. Under WSL 2 the Linux binaries work with neither limit.
+Production is Linux. The macOS and Windows builds run the same code over kqueue and Winsock's `select`, copy payloads where Linux uses `splice`, and have their workers share one listening socket. On Windows `start()` refuses `enableTwisp` (no pseudo-terminal) and a hashed `passwordUsers` value (no crypt), with the server's own message. On macOS it refuses a `$id$` hash (`$5$`, `$6$`, `$y$`, `$2b$`) the same way, because macOS's crypt knows only DES; use plain passwords while developing on a Mac. The Linux binaries' musl crypt knows `$1$`, `$2a$`/`$2b$`, `$5$` and `$6$` but not yescrypt (`$y$`), and a `$y$` hash there is accepted at start and never matches. Under WSL 2 the Linux binaries work with neither limit.
 
 For any other platform, or a build of your own, point `binary` (or `$HOLYWISP_BIN`) at a `holywisp` executable. It must know `trusted-proxy-secret` (`holywisp --help` lists it); an older build fails to start with `unknown option`.
 

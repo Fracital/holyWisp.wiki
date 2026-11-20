@@ -15,7 +15,7 @@ Every push to `master` rebuilds the rolling prerelease `latest`; a `v*` tag make
 | `holywisp-<version>.tgz` | the npm package, Node.js 20+ (see [Node package](Node-package)) |
 | `SHA256SUMS` | checksums of all of the above |
 
-At the time of writing `<version>-<rev>` is `0.5.4-3`. `<version>` is the project version in `CMakeLists.txt`; `<rev>` is the packaging revision (`pkg_release` in [`deploy/package.sh`](https://github.com/Fracital/holyWisp/blob/master/deploy/package.sh)), raised when the packaging changes without a new version. The `.deb` and `.rpm` are built for x86_64 only; on arm64, use the tarball.
+At the time of writing `<version>-<rev>` is `0.5.4-4`. `<version>` is the project version in `CMakeLists.txt`; `<rev>` is the packaging revision (`pkg_release` in [`deploy/package.sh`](https://github.com/Fracital/holyWisp/blob/master/deploy/package.sh)), raised when the packaging changes without a new version. The `.deb` and `.rpm` are built for x86_64 only; on arm64, use the tarball.
 
 The URL `https://github.com/Fracital/holyWisp/releases/download/latest/<file>` always points at the newest `master` build. The package file names carry the version, so a script that downloads a package by name breaks when the version changes; the tarball names do not.
 
@@ -29,12 +29,12 @@ sha256sum --check --ignore-missing SHA256SUMS
 ## Install the .deb (Debian, Ubuntu)
 
 ```sh
-curl -fsSLO https://github.com/Fracital/holyWisp/releases/download/latest/holywisp_0.5.4-3_amd64.deb
-sudo apt install ./holywisp_0.5.4-3_amd64.deb
+curl -fsSLO https://github.com/Fracital/holyWisp/releases/download/latest/holywisp_0.5.4-4_amd64.deb
+sudo apt install ./holywisp_0.5.4-4_amd64.deb
 sudo systemctl status holywisp
 ```
 
-The package depends on `libc6`, `libcrypt1` and `adduser`. Its `postinst`:
+The package depends on `libc6` (at least the newest glibc symbol version the binary uses), `libcrypt1 (>= 1:4.1.0)` and `adduser`; the client package depends on `libc6` alone. The server's `postinst`:
 
 1. creates the system group and user `wisp` (no login, shell `/usr/sbin/nologin`, home `/var/lib/holywisp`) if they do not exist;
 2. sets `/etc/holywisp` to `root:wisp 0750`, `/etc/holywisp/holywisp.conf` to `root:wisp 0640` and `/var/lib/holywisp` to `wisp:wisp 0750`;
@@ -45,14 +45,14 @@ So after `apt install` the server is running and listens on `127.0.0.1:6001`. In
 The client is a separate package:
 
 ```sh
-curl -fsSLO https://github.com/Fracital/holyWisp/releases/download/latest/holywisp-client_0.5.4-3_amd64.deb
-sudo apt install ./holywisp-client_0.5.4-3_amd64.deb
+curl -fsSLO https://github.com/Fracital/holyWisp/releases/download/latest/holywisp-client_0.5.4-4_amd64.deb
+sudo apt install ./holywisp-client_0.5.4-4_amd64.deb
 ```
 
 ## Install the .rpm (Fedora)
 
 ```sh
-sudo dnf install https://github.com/Fracital/holyWisp/releases/download/latest/holywisp-0.5.4-3.fc41.x86_64.rpm
+sudo dnf install https://github.com/Fracital/holyWisp/releases/download/latest/holywisp-0.5.4-4.fc41.x86_64.rpm
 sudo systemctl enable --now holywisp
 sudo systemctl status holywisp
 ```
@@ -62,7 +62,7 @@ The `%pre` script creates the `wisp` group and user (shell `/sbin/nologin`) if t
 The client:
 
 ```sh
-sudo dnf install https://github.com/Fracital/holyWisp/releases/download/latest/holywisp-client-0.5.4-3.fc41.x86_64.rpm
+sudo dnf install https://github.com/Fracital/holyWisp/releases/download/latest/holywisp-client-0.5.4-4.fc41.x86_64.rpm
 ```
 
 ## What the server package installs
@@ -97,7 +97,7 @@ sudo holywisp --config /etc/holywisp/holywisp.conf --check-config
 sudo systemctl restart holywisp
 ```
 
-`--check-config` parses and checks the file as a start would (every rule across keys, the proxy's host resolving, a WebTransport certificate and key loading as a pair), binds nothing, prints no secret, and exits 0 when the server would start with it:
+`--check-config` parses and checks the file as a start would (every rule across keys, the proxy's host resolving, a WebTransport certificate and key loading as a pair, the `policy-file` loading with its lists passing the same rules), binds nothing, prints no secret, and exits 0 when the server would start with it:
 
 ```
 holywisp 0.5.4: configuration ok
@@ -203,7 +203,7 @@ The tarball's `holywisp.conf` sets `host = 127.0.0.1` and `reputation-store = ./
 
 A program that starts `holywisp` as a child can set `stop-on-stdin-eof = on` and hold a pipe on its standard input: the server then stops when the parent goes away, even after a `kill -9`. The [Node package](Node-package) does this. Leave it off under systemd, where standard input is `/dev/null` and the server would stop at once.
 
-On Linux the listeners use `SO_REUSEPORT`, so a second `holywisp` started by the same user on the same address and port does not fail: it starts, and the kernel splits new connections between the two. If a config change seems to apply to only some connections, look for an old process still running (`ss -ltnp 'sport = :6001'`).
+A second `holywisp` on an address and port that another one holds fails to start with `cannot start: Address already in use`, as it would for any other program on the port. The workers' listeners share the port with `SO_REUSEPORT`, but the first one is bound without it once beforehand, so a port any socket holds is refused. With `webtransport` on, the UDP port is checked the same way (`wt: cannot bind UDP <host>:<port> for WebTransport: Address already in use`, then `cannot start`). Find the holder with `ss -ltnp 'sport = :6001'` (`ss -lunp` for UDP).
 
 ## Upgrade
 
@@ -236,14 +236,14 @@ Linux is the platform holyWisp is built and tuned for: epoll, `accept4`, `eventf
 | Accepting | one listener per worker (`SO_REUSEPORT`) | workers share one listener | workers share one listener |
 | Remote to client on a bulk TCP stream | `splice` through a pipe, no copy | copied | copied |
 | WebTransport | one UDP socket per worker, steered by connection ID | one socket, on worker 0 | one socket, on worker 0 |
-| Hashed passwords (`crypt(3)`) | yes | accepted at start, but macOS `crypt(3)` knows none of `$2b$`, `$5$`, `$6$` or `$y$`, so they never match; use plain-text passwords there | no: a config with a `$` password is refused at start |
+| Hashed passwords (`crypt(3)`) | yes | no: macOS `crypt(3)` knows none of `$2b$`, `$5$`, `$6$` or `$y$`, so a config with one is refused at start; use plain-text passwords there | no: a config with a `$` password is refused at start |
 | Twisp terminal streams | yes | yes | no: `enable-twisp` is refused at start |
 | SIGUSR1/SIGUSR2 log level | yes | yes | no |
 | `udp-warp-*`, `tcp-warp` socket marks | yes, with `CAP_NET_ADMIN` | no | no |
 | Reset close toward the remote | yes | plain close | plain close |
 | `holywisp-client` | yes | yes | not built |
 
-The release tarballs are built on Ubuntu 22.04 and link glibc dynamically, and need glibc 2.34 or newer. The `.deb` is built on Debian 12 and runs on Ubuntu 22.04 and later; the `.rpm` is built on Fedora 41, needs glibc 2.38 and is for Fedora 41 and later, not RHEL 9. The tarballs also link `libcrypt.so.1`, which is what Debian and Ubuntu ship. Fedora, RHEL and Arch ship `libcrypt.so.2` by default; if the tarball's binary fails with `libcrypt.so.1: cannot open shared object file`, install `libxcrypt-compat`, or use the `.rpm`, or build from source. The Linux binaries in the npm package are static (musl) and run on any distribution, glibc or musl.
+The release tarballs are built on Ubuntu 22.04 and link glibc dynamically, and need glibc 2.34 or newer. The `.deb` is built on Debian 12 and runs on Ubuntu 22.04 and later; the `.rpm` is built on Fedora 41, needs glibc 2.38 and is for Fedora 41 and later, not RHEL 9. The tarballs' `holywisp` also links `libcrypt.so.1`, which is what Debian and Ubuntu ship; `holywisp-client` does not link libcrypt. Fedora, RHEL and Arch ship `libcrypt.so.2` by default; if the tarball's server fails with `libcrypt.so.1: cannot open shared object file`, install `libxcrypt-compat`, or use the `.rpm`, or build from source. The Linux binaries in the npm package are static (musl) and run on any distribution, glibc or musl.
 
 ## Troubleshooting
 
@@ -256,6 +256,8 @@ The release tarballs are built on Ubuntu 22.04 and link glibc dynamically, and n
 The service restarts every so often under load and the journal shows the cgroup's OOM kill: see the `MemoryMax` note in [the sandbox section](#the-systemd-unit-and-its-sandbox).
 
 `bind: Permission denied` for a port below 1024: add `CAP_NET_BIND_SERVICE` with a drop-in, as above.
+
+`cannot start: Address already in use`: another process holds the port, possibly an older `holywisp` started by hand. `ss -ltnp 'sport = :6001'` names it.
 
 After `dnf install`, nothing listens on 6001: the `.rpm` does not enable the unit. Run `sudo systemctl enable --now holywisp`.
 

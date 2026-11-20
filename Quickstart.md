@@ -6,7 +6,7 @@ Pick one. All of them give you the same `holywisp` server. The tarball and a sou
 
 | You have | Get | What you get |
 | --- | --- | --- |
-| x86_64 or arm64 Linux with glibc 2.34 or newer and `libcrypt.so.1` (`libxcrypt-compat` on Fedora) | the release tarball | `holywisp`, `holywisp-client`, `README.md` and an annotated `holywisp.conf` |
+| x86_64 or arm64 Linux with glibc 2.34 or newer, and for the server `libcrypt.so.1` (`libxcrypt-compat` on Fedora) | the release tarball | `holywisp`, `holywisp-client`, `README.md` and an annotated `holywisp.conf` |
 | Debian 12+ or Ubuntu 22.04+ (amd64), Fedora 41+ (x86_64) | the `.deb` or `.rpm` | the server as a sandboxed systemd service, see [Install and run](Install-and-run) |
 | Node.js 20+ on Linux, macOS or Windows | `npm install holywisp` | the server binary inside the package, see [Node package](Node-package) |
 | a C compiler and CMake | the source | both binaries, see [Building from source](Building-from-source) |

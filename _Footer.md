@@ -1,1 +1,1 @@
-Checked against commit [2df38da](https://github.com/Fracital/holyWisp/commit/2df38da644adaf6192b3d012d943c782338d266e) on `master` of [Fracital/holyWisp](https://github.com/Fracital/holyWisp). Where a page and the code disagree, the code is right.
+Checked against commit [db9d9e8](https://github.com/Fracital/holyWisp/commit/db9d9e80795bccfd8f20091c204469acedcd432f) on `master` of [Fracital/holyWisp](https://github.com/Fracital/holyWisp). Where a page and the code disagree, the code is right.

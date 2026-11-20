@@ -73,13 +73,13 @@ connected: wisp-v1, window 128, 1 lane, stream credit 0, upload credit 0, stream
 
 | Reason | Meaning | Common causes |
 | --- | --- | --- |
-| `0x41` invalid stream info | The CONNECT itself is wrong. | An empty host, port 0, a host over 255 bytes, a byte outside `A-Z a-z 0-9 . _ : [ ] -`, a name whose last label is a number (`1.2.3`, `2130706433`), an unknown stream type, or a CONNECT for an id already open (that stream is closed too). |
+| `0x41` invalid stream info | The CONNECT itself is wrong. | An empty host, port 0, a host over 255 bytes (a terminal command over 4096), a byte outside `A-Z a-z 0-9 . _ : [ ] -`, a name whose last label is a number (`1.2.3`, `2130706433`), an unknown stream type, or a CONNECT for an id already open (that stream is closed too). |
 | `0x42` unreachable host | No address to dial. | DNS failed or timed out (`dns-timeout-ms`), every address was unreachable, a UDP port answered "port unreachable", an upstream proxy reported the host unreachable, or `tcp-warp-fallback`/`udp-warp-fallback refuse` found no tunnel. |
 | `0x43` no response | The dial did not finish. | No answer within `connect-timeout-ms` (15000), or the upstream proxy's handshake did not finish in that time. |
 | `0x44` connection refused | The remote answered with a reset. | Nothing listens on that port. |
 | `0x47` transfer timeout | An open stream's remote stopped answering. | TCP keepalive went unanswered (first probe after 60 s idle, then 4 probes 15 s apart), or retransmissions timed out. |
 | `0x48` host blocked | Policy refused it. | A private, loopback or other non-public address (below); a literal IP without `allow-direct-ip`; `allow-host`/`block-host`/`allow-port`/`block-port`; `allow-tcp` or `allow-udp` off; UDP with a `proxy` and no `proxy-udp = direct`; a terminal stream with Twisp off or the client not logged in; a destination with strict reputation; the upstream proxy refused the login. |
-| `0x49` throttled | A limit was hit. | More open streams than `max-streams-per-conn` (2048, or 16 for a client in the throttle tier); more than `max-connects-per-source-per-second` (500) CONNECTs; a destination's `max-connects-per-dest-per-second` (100) or `-per-minute` (3000); the in-flight SYN caps; `max-pending-lookups-per-ip` (128) lookups; a remote that does not take what the client sends past `stream-queue-max`. |
+| `0x49` throttled | A limit was hit. | More open streams than `max-streams-per-conn` (2048, or 16 for a client in the throttle tier); more than `max-connects-per-source-per-second` (500) CONNECTs, terminal streams included; a destination's `max-connects-per-dest-per-second` (100) or `-per-minute` (3000); the in-flight SYN caps; `max-pending-lookups-per-ip` (128) lookups; a remote that does not take what the client sends past `stream-queue-max`. |
 
 A destination limit that many clients share (the per-destination windows, `max-in-flight-syns`) closes the stream `0x49` without holding it against the client. The client's own caps, such as `max-in-flight-syns-per-ip`, count as a violation, and `ws-close-after-violations` (64) of those close the connection.
 
@@ -111,7 +111,7 @@ Chrome reports a failed session as `WebTransportError` with "Opening handshake f
 1. The UDP listener is reachable. It binds `webtransport-host`, which defaults to `host`; with the packaged `host = 127.0.0.1` it listens on loopback only. The firewall must pass UDP on `webtransport-port`.
 2. The page dials the right port. With no `webtransport-url`, the page dials the relay's own host and port over HTTPS: behind a proxy on 443 that is UDP 443. Set `webtransport-port = 443` or `webtransport-url`.
 3. The certificate is one the browser takes. A pinned self-signed one must be ECDSA P-256 and valid for at most 14 days, which the rotating one is. An operator certificate (`webtransport-cert`, `webtransport-cert-dir`) is checked through the Web PKI, so it must be trusted and name the host; `/webtransport.json` then lists no hashes.
-4. The session was admitted. A path no `webtransport-path` rule names is a `404`, logged at `debug` as `session for a path no webtransport-path names`. The origin list, rate limits and reputation apply as on the WebSocket (`403`, `429`).
+4. The session was admitted. A path no `webtransport-path` rule names is a `404`, logged at `debug` as `session for a path no webtransport-path names`. The origin list and a STRICT reputation answer `403`, the per-IP connect rate and connection cap `429`, `max-concurrent-connections` (or a failed allocation) `503`, and a v1 session with `password-required` `426`, as on the WebSocket. The HTTP/3 layer answers `405` to a CONNECT for another protocol and `429` to a second session on one QUIC connection ([WebTransport](WebTransport#admission-and-limits)).
 
 `curl --http3-only https://<host>:<port>/` answering `421` is expected. Only an extended CONNECT is WebTransport, and every other HTTP/3 request gets `421` with `alt-svc: clear`.
 
@@ -141,7 +141,7 @@ Work from the outside in:
 2. The host's TCP. On a long path a stock kernel (cubic, a 4 MiB `net.ipv4.tcp_wmem` maximum) is the limit: on an emulated 40 ms path one download did 89 MiB/s that way and 530 MiB/s with BBR and 32 MiB buffers. Set `net.ipv4.tcp_congestion_control = bbr` and raise `net.core.wmem_max`, `net.core.rmem_max`, `net.ipv4.tcp_wmem` and `net.ipv4.tcp_rmem`.
 3. Per-client limits. `bandwidth-limit-kbps` caps each address in both directions (0, off, by default). A client in the reputation throttle tier gets 16 streams at most.
 4. Upload windows. A client may have `upload-window` bytes in flight toward its remotes across all its streams (0 means `ws-write-high-water`, 8 MiB). Upload speed is at most that window over the round trip: 8 MiB at 80 ms is about 100 MiB/s. The CONTINUE window is `buffer-remaining` (128) packets, capped so a full window of `max-message-size` packets fits in `stream-queue-max`; the log says so at start when the cap applies (`buffer-remaining 128 capped to ...`).
-5. The client receive buffer. Client sockets get `client-recv-buffer` (8 MiB) only when `net.core.rmem_max` grants at least 4 MiB. Otherwise the start log says `client-recv-buffer not applied: /proc/sys/net/core/rmem_max is <n>, which grants under 4194304 bytes`.
+5. The client receive buffer. Client sockets get `client-recv-buffer` (8 MiB) only when `net.core.rmem_max` grants at least 4 MiB. The server asks the kernel at start, which works under the unit's `ProcSubset=pid` too. Otherwise the start log says `client-recv-buffer not applied: the kernel grants <n> bytes for 8388608 (rmem_max), under 4194304`, and when the grant is enough but less than asked, `client-recv-buffer 8388608 capped to <n> bytes by the kernel (rmem_max)`.
 6. Download windows. A v2 client that asks for stream credit (`0xE2`) sets each stream's window itself, and a small one holds the stream to window over round trip. `holywisp-client --credit` shows the effect.
 7. An upstream proxy. Every TCP byte through a `proxy` goes through that process too.
 
@@ -191,27 +191,36 @@ holywisp: configuration refused: connections-limit-per-ip and connection-window-
 holywisp: configuration refused: webclient-wisp-url must start with ws:// or wss://
 holywisp: configuration refused: webtransport-cert /nonexistent.pem: No such file or directory
 holywisp: configuration refused: proxy: missing host
+holywisp: configuration refused: policy-file: /etc/holywisp/policy.conf: No such file or directory
+holywisp: /etc/holywisp/holywisp.conf:40: dns-server: 'dns.google' is not an IP address with an optional port (1.1.1.1, 1.1.1.1:53, [2606:4700:4700::1111]:53)
+holywisp: /etc/holywisp/holywisp.conf:12: line longer than 1023 bytes
 ```
 
-The value of `proxy`, `trusted-proxy-secret`, `proxy-client-key-secret`, a `webtransport-path` or a `password-user` never appears in a message. Booleans are `on`/`off`, `true`/`false`, `yes`/`no` or `1`/`0`. An `unknown option` from the npm package's server usually means `binary` points at a build older than the wrapper. Every key is on [Configuration](Configuration).
+The value of `proxy`, `trusted-proxy-secret`, `proxy-client-key-secret`, a `webtransport-path` or a `password-user` never appears in a message. A line may hold 1023 bytes, comments included; a `dns-server` is an IP address (IPv6 in brackets) with an optional port. Booleans are `on`/`off`, `true`/`false`, `yes`/`no` or `1`/`0`. An `unknown option` from the npm package's server usually means `binary` points at a build older than the wrapper. Every key is on [Configuration](Configuration).
 
 There is no reload. `systemctl reload holywisp` is refused because the unit has no `ExecReload`, and the server has no SIGHUP handler, so a HUP stops it. A config change takes `systemctl restart holywisp`.
 
 ## The port is taken
 
-Another program on the port:
+Another program on the port, another `holywisp` included:
 
 ```text
 holywisp: cannot start: Address already in use
 ```
 
-Another holyWisp of the same user is different. The workers' listeners use `SO_REUSEPORT`, so a second `holywisp` on the same address and port starts without an error, and the kernel then deals new connections between the two processes. `ss -ltnp` shows both:
+The workers' listeners share the port with `SO_REUSEPORT`, but the server binds it once without that flag first, so a port that any socket holds is refused, even by a `holywisp` of the same user. With `webtransport` on, a taken UDP port shows as:
 
-```sh
-ss -ltnp | grep ':6001 '
+```text
+[error] wt: cannot bind UDP 127.0.0.1:6001 for WebTransport: Address already in use
+holywisp: cannot start: Invalid argument
 ```
 
-Stop the one you did not mean to run.
+Find the holder and stop the one you did not mean to run:
+
+```sh
+ss -ltnp 'sport = :6001'      # TCP
+ss -lunp 'sport = :6001'      # UDP, for WebTransport
+```
 
 ## The server is killed under load
 
@@ -219,7 +228,7 @@ The packaged unit caps the process at `MemoryMax=1G`. The packaged config keeps 
 
 ## Windows and macOS
 
-Both are development ports. On Windows a config with `enable-twisp` or a `$` hashed password is refused at start, and the server stops when its stdin closes (`stop-on-stdin-eof`) instead of on SIGTERM. On macOS a hashed password is accepted at start but never matches, because the system `crypt(3)` does not know the formats Linux uses: use a plain password there. Both copy bulk downloads where Linux splices, so do not benchmark or deploy on them. The full comparison is under [Platforms](Install-and-run#platforms) on Install and run.
+Both are development ports. On Windows a config with `enable-twisp` or a `$` hashed password is refused at start, and the server stops when its stdin closes (`stop-on-stdin-eof`) instead of on SIGTERM. On macOS a `$5$`, `$6$`, `$y$` or `$2b$` hashed password is refused at start, because the system `crypt(3)` knows only DES: use a plain password there. Both copy bulk downloads where Linux splices, so do not benchmark or deploy on them. The full comparison is under [Platforms](Install-and-run#platforms) on Install and run.
 
 ## FAQ
 
@@ -235,9 +244,9 @@ No. The browser connects to holyWisp's UDP listener directly ([Reverse proxy](Re
 
 No. The server takes a WebSocket upgrade on any path. A path in front is the proxy's business.
 
-### Why does `/health?x=1` return the banner?
+### Why does `/healthz` return the banner?
 
-The plain paths (`/health`, `/stats`, `/webtransport.json`, `/`) are matched exactly, query string included. Use the bare path.
+The plain paths (`/health`, `/stats`, `/webtransport.json`, `/`) match alone or followed by a query string, so `/health?x=1` is the health answer, but another path such as `/healthz` or `/health/` gets the banner.
 
 ### Why does every log line show the same client address?
 

@@ -153,16 +153,28 @@ A v2 client that offers `wisp-v2-server-stream` among its protocols (after `wisp
 
 A WebTransport session goes through the same connection checks as a WebSocket upgrade, at the CONNECT, after the QUIC handshake. [Security-and-limits](Security-and-limits) explains each limit.
 
+The listener answers first, then the admission checks run in this order:
+
 | Check | Answer |
 | --- | --- |
 | No `webtransport-path` rule admits the path | 404 |
+| The server cannot allocate the connection | 503 |
 | `Origin` not on a non-empty `allow-origin` list | 403 |
-| Per-IP connect rate, or `max-concurrent-connections-per-ip` | 429 |
+| Per-IP connect rate (`connections-limit-per-ip`) | 429 |
 | Reputation tier STRICT | 403 |
+| `max-concurrent-connections-per-ip` reached | 429 |
 | `max-concurrent-connections` reached | 503 |
 | `password-required` and the session did not ask for v2 | 426 |
 
-The answer is delivered before the connection closes (within 2 s), so a browser sees the status instead of a QUIC error.
+After any of these the QUIC connection is closed once the answer is acknowledged, 2 s after it at most, so a browser sees the status instead of a QUIC error.
+
+The HTTP/3 layer answers three requests on its own and ends only that request's stream, not the connection:
+
+| Request | Answer |
+| --- | --- |
+| Not a CONNECT (a page load, `curl --http3-only`) | 421 with `alt-svc: clear` |
+| A CONNECT whose `:protocol` is not `webtransport` | 405 |
+| A second WebTransport session on one QUIC connection | 429 |
 
 The client's address is the UDP peer's. No proxy header is read on this listener, whatever `trusted-proxy` says, because nothing proxies UDP to it.
 

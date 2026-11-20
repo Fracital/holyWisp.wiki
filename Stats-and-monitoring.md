@@ -14,7 +14,7 @@ Both are plain HTTP requests on the same TCP port as the WebSocket upgrade (`por
 | `/` | With `serve-webclient` on (the default): the built-in web client |
 | anything else | `200` with the `non-ws-response` text, or `426` when that is empty |
 
-The path is compared as sent, query string included. `/health?probe=1` is not `/health`: it gets the `non-ws-response` banner, also with status 200. Point a health check at exactly `/health` and match the body as well as the status:
+The path is compared without its query string: `/health?probe=1` is `/health`, and so is `/stats?x` for `/stats`. Another path is not: `/healthz` and `/health/x` get the `non-ws-response` banner, also with status 200. Match the body of a health check as well as the status:
 
 ```sh
 curl -fsS http://127.0.0.1:6001/health | grep -qx '{"status":"ok"}'
@@ -419,8 +419,8 @@ A line is a UTC timestamp with milliseconds, the level, a tag naming the part of
 | Level | What is written |
 | --- | --- |
 | `error` | The server cannot do something it was configured to: a configuration refused at start, a `policy-file` that fails to load, a worker loop that failed, a WebTransport UDP bind, a certificate that does not load, `udp-warp-marks` without `CAP_NET_ADMIN` |
-| `warn` | Something is wrong but the server carries on: out of file descriptors (`accept: worker N: out of file descriptors, not accepting`), a client closed after its violations, a SYN-flood match, a client or destination refused by reputation, a terminal stream asked for without a login, a WARP fallback taken, a reputation store that cannot be saved or loaded, a malformed `dns-server` |
-| `info` | Start, `listening on`, `shutting down`; policy and WARP state changes; a client closed for `client-write-timeout-s`; a stream blocked by the egress policy or a filter, with the client address and the destination; a failed login, with the client's address; a client moved to the throttle tier; every failed dial with `log-blocked-dials`; one-time notes at start (`buffer-remaining` capped, `client-recv-buffer` not applied, `upload-credit` not offered) |
+| `warn` | Something is wrong but the server carries on: out of file descriptors (`accept: worker N: out of file descriptors, not accepting`), a client closed after its violations, a SYN-flood match, a client or destination refused by reputation, a terminal stream asked for without a login, a WARP fallback taken, a reputation store that cannot be saved or loaded, an address or a destination rising into a higher reputation tier (one line per rise: `reputation: 203.0.113.7: entered tier warn (synSignature)`) |
+| `info` | Start, `listening on`, `shutting down`; policy and WARP state changes; a client closed for `client-write-timeout-s`; a stream blocked by the egress policy or a filter, with the client address and the destination; a failed login, with the client's address; a connection from an address in the throttle tier; every failed dial with `log-blocked-dials`; one-time notes at start (`buffer-remaining` capped, `client-recv-buffer` not applied or capped by the kernel, `upload-credit` not offered) |
 | `debug` | Every connection accepted and closed, every stream opened and closed with its destination, every idle close |
 | `none` | Nothing |
 
@@ -428,7 +428,7 @@ At `info`, the log holds client addresses next to the destinations they were ref
 
 ### Lines a client can cause
 
-The log statements that a client can trigger at will (a blocked CONNECT, a reputation refusal, a flood match, a terminal stream asked for without a login) each write at most 20 lines a second. Lines past that are counted, and the next line written from the same statement is preceded by one such as:
+The log statements that a client can trigger at will (a blocked CONNECT, a reputation refusal, a rise into a reputation tier, a flood match, a terminal stream asked for without a login) each write at most 20 lines a second. Lines past that are counted, and the next line written from the same statement is preceded by one such as:
 
 ```text
 2026-11-20T01:07:53.408Z [info] egress: 39 lines like the next were not written (at most 20 a second)
@@ -441,7 +441,7 @@ Every control byte in a line (below `0x20`, and `0x7f`) is written as `\xNN`, so
 - Passwords, and the user name a failed login tried (a password typed into the wrong field ends up there).
 - The values of `trusted-proxy-secret`, `proxy-client-key-secret`, `password-user` and `webtransport-path`, in errors as anywhere else.
 - The configuration file as a whole.
-- The `proxy` URL in a configuration error. One exception: when the proxy's host does not resolve at start, the start error names that host (`proxy: cannot resolve <host>`), though not the user or password. `--check-config` does not name it.
+- The `proxy` URL, in a configuration error or at start. When the proxy's host does not resolve, the start error says `proxy: cannot resolve the proxy's host (not shown: the proxy setting may hold a secret)`, and `--check-config` says `proxy: its host does not resolve`.
 
 ## Using --check-config before a restart
 
@@ -470,13 +470,13 @@ On success the check prints one line to stdout, `holywisp 0.5.4: configuration o
 holywisp: configuration refused: proxy-client-key-secret must be at least 16 characters
 ```
 
-Three things pass the check and can still stop or change a start: the port being taken, a missing `CAP_NET_ADMIN` for the WARP marks (the server starts and logs an error), and the `policy-file`. A policy file that does not load passes `--check-config` but keeps the server from starting. Edit the policy file while the server runs instead: the server reads it within about two seconds, and `[info] policy: ... entries in force` in the log means it loaded, while `[error] policy: ... the policy in force stays` means it did not and the next restart would fail.
+Two things pass the check and can still stop or change a start: the port being taken (by any process, another `holywisp` included), and a missing `CAP_NET_ADMIN` for the WARP marks (the server starts and logs an error). The `policy-file` is loaded and checked as a start loads it, so a policy file that would keep the server from starting fails the check with `configuration refused: policy-file: ...`. While the server runs, `[info] policy: ... entries in force` in the log means an edit loaded, and `[error] policy: ... the policy in force stays` means it did not and the next restart would fail; `--check-config` tells you the same before the restart.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| The health check gets the banner text instead of `{"status":"ok"}` | The URL has a query string or another path | Request exactly `/health` |
+| The health check gets the banner text instead of `{"status":"ok"}` | The URL names another path (`/healthz`, `/health/`) | Request `/health`; a query string after it is fine |
 | `/stats` is reachable from the internet | It is served on the Wisp port to anyone | Deny the path at the reverse proxy |
 | SIGUSR1 does nothing visible | The level was already `debug`, or two signals arrived as one | Read the `log level` line the server writes for each change; send one signal at a time |
 | `warpState.state` is `noCapability` | The process lacks `CAP_NET_ADMIN` | Grant it in the unit (see [Proxies-and-WARP](Proxies-and-WARP)) or remove `udp-warp-marks` |

@@ -15,7 +15,7 @@ Everything on the TCP port is HTTP/1.1, and one port carries all of it:
 | `GET /` | The built-in web client, while `serve-webclient` is on (the default). |
 | Anything else | `non-ws-response` as `200 text/plain`, or `426` when that key is empty. |
 
-The plain paths are compared whole, query string included: `GET /health?probe=1` and `GET /?utm=x` get the banner, not the health answer or the page. Point health checks at `/health` exactly.
+The plain paths match with or without a query string: `GET /health?probe=1` gets the health answer and `GET /?utm=x` the page. Another path does not: `/healthz` and `/health/` get the banner.
 
 A request counts as a WebSocket upgrade only with `GET`, `Upgrade: websocket`, `Connection: upgrade`, `Sec-WebSocket-Version: 13` and a `Sec-WebSocket-Key`. A proxy that drops the `Upgrade` or `Connection` header turns the upgrade into a plain request, and the browser gets a `200` (the page or the banner) where it expected `101`.
 
@@ -46,7 +46,7 @@ How the address is read, from `resolve_real_ip` in [`src/server/conn.c`](https:/
 
 A header value longer than 511 bytes is cut by the parser, and a cut value from a trusted proxy is refused with `400 forwarding header too long`, because the cut end is the part the proxy wrote. From an untrusted peer a cut header is ignored.
 
-Name another header with `trusted-header` only if the proxy in front overwrites it on every request. `trusted-header` adds to the list, so put a `trusted-headers-reset` line before it if `X-Forwarded-For` should not be read at all (its value is ignored: any value empties the list). `CF-Connecting-IP` is set by Cloudflare and passed through untouched by nginx, so behind anything other than Cloudflare a client chooses its own value.
+Name another header with `trusted-header` only if the proxy in front overwrites it on every request. `trusted-header` adds to the list, so put a `trusted-headers-reset = on` line before it if `X-Forwarded-For` should not be read at all (`off` does nothing). `CF-Connecting-IP` is set by Cloudflare and passed through untouched by nginx, so behind anything other than Cloudflare a client chooses its own value.
 
 ### A proxy that shares its address
 

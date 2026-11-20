@@ -41,7 +41,7 @@ So `::ffff:10.0.0.1` and `64:ff9b::a00:1` are both private, `::ffff:8.8.8.8` is 
 
 ### Hostnames
 
-Hostnames go to the resolver as the client gave them, after these checks, each of which closes the stream `0x41`: an empty host, a host over 255 bytes, a NUL byte, a byte outside `A-Z a-z 0-9 . - _ : [ ]`, port 0, and the numeric names above. DNS options (`dns-server`, `dns-order`, caching, `max-pending-lookups-per-ip`) are on [Proxies-and-WARP](Proxies-and-WARP).
+Hostnames go to the resolver as the client gave them, after these checks, each of which closes the stream `0x41`: an empty host, a host over 255 bytes (a terminal stream's command line may have 4096, see [Twisp gate](#twisp-gate)), a NUL byte, a byte outside `A-Z a-z 0-9 . - _ : [ ]`, port 0, and the numeric names above. DNS options (`dns-server`, `dns-order`, caching, `max-pending-lookups-per-ip`) are on [Proxies-and-WARP](Proxies-and-WARP).
 
 With an upstream `proxy`, the check still runs here first, on the addresses this server resolved, and then the proxy is handed the hostname so it can resolve and route by name. The proxy resolves it again and may see other addresses; a proxy that can reach private networks has to check what it resolved itself. [Proxies-and-WARP](Proxies-and-WARP) has `proxy-only-to` and its exception for a router's name gate.
 
@@ -81,7 +81,7 @@ Every per-client limit and the reputation table are keyed by the client's addres
 | --- | --- | --- |
 | `trusted-proxy` | none | A CIDR or address whose requests may name the client in a header. Repeatable, up to 64. |
 | `trusted-header` | `X-Forwarded-For` | The header to read. Repeatable, up to 8, read in order: the first one the request carries is used. |
-| `trusted-headers-reset` | | Empties the header list (removing the default) before the `trusted-header` lines add theirs. |
+| `trusted-headers-reset` | off | `on` empties the header list (removing the default) before the `trusted-header` lines add theirs. |
 | `trusted-proxy-secret` | none | Headers count only when the request also carries `X-HolyWisp-Proxy-Secret` with this value. |
 | `parse-real-ip` | on | Off ignores the headers entirely. |
 
@@ -188,9 +188,9 @@ Every client address and every destination `ip:port` has a score from 0 to 100. 
 | `protocolViolation` | any violation (see above) | 5 | |
 | `privateEgress` | a CONNECT to an address the egress policy refuses by class | 0 | (20) |
 | `successfulStream` | a stream connected | -2 | |
-| `requestKnownBadDest` | not raised by the server in this version | 2 | |
+| `requestKnownBadDest` | a destination at the STRICT tier was refused for this client | 0 | |
 
-Only `synSignature` is ever recorded against a destination, so the destination weights in parentheses have no effect today. A destination also gains 1 point for each client address that has not scored it before.
+`requestKnownBadDest` weighs 0 by default for the reason `privateEgress` does: any web page can make its visitor's browser ask for any destination. Only `synSignature` is ever recorded against a destination, so the destination weights in parentheses have no effect today. A destination also gains 1 point for each client address that has not scored it before.
 
 Change a weight with `reputation-weight = EVENT:N` (sources) or `reputation-dest-weight = EVENT:N` (destinations), N from -100 to 100:
 
@@ -204,11 +204,18 @@ The score maps to a tier:
 | Tier | Key (default) | Effect on a client | Effect on a destination |
 | --- | --- | --- | --- |
 | normal | below `reputation-warn` | none | none |
-| WARN | `reputation-warn` (21) | none | none |
+| WARN | `reputation-warn` (21) | none but the log line below | none but the log line below |
 | THROTTLE | `reputation-throttle` (51) | streams per connection capped at 16 (or `max-streams-per-conn` if lower), announced in INFO `0xE3` | none |
 | STRICT | `reputation-strict` (81) | the upgrade is refused 403 `blocked` | the address is skipped, CLOSE `0x48` |
 
 A threshold of 0 turns that tier off. The tier is read once per connection, at the upgrade, so a connection that is already open keeps its tier.
+
+Each time a score rises into a higher tier (WARN, THROTTLE or STRICT), the server writes one `warn` line naming the event that raised it, at most 20 a second per statement:
+
+```
+[warn] reputation: 203.0.113.7: entered tier warn (authFailure)
+[warn] reputation: destination 198.51.100.4:443: entered tier strict (synSignature, from 203.0.113.7)
+```
 
 `reputation-store` names a JSON file (empty, the default: kept in memory only). It is written every `reputation-save-interval-s` (30; 0 never) and at shutdown, through a temporary file and a rename, mode 0600, and loaded at start. The packages set `/var/lib/holywisp/reputation.json`. Entries under 5 points not seen for `reputation-evict-after-days` (7) are dropped. To clear a score, stop the server, remove the address from the file (or the file) and start it again.
 
@@ -238,7 +245,7 @@ Only what it did on its own account. Running into a limit that all clients share
 
 Two requests are refused (`0x48`) without being scored, because any web page can make its visitor's browser send them: a CONNECT to a private address (`privateEgress` weighs 0 by default) and a terminal stream on a server with `enable-twisp = off`. That is also why `allow-origin` exists: without it, a hostile page's rate-limit events land on its visitors' addresses.
 
-What is scored: a wrong or missing password, its own per-address caps (CONNECT rate, lookups, connects in progress), the SYN-flood signature, and probing a terminal stream that is on.
+What is scored: a wrong or missing password, its own per-address caps (CONNECT rate, lookups, connects in progress), the SYN-flood signature, and probing a terminal stream that is on. Asking for a destination at the STRICT tier is recorded too (`requestKnownBadDest`), but weighs 0 unless you give it a weight.
 
 ## Passwords
 
@@ -250,7 +257,7 @@ A plain password is compared in constant time. A hash is checked by `crypt_r` on
 [info] auth: 127.0.0.1:60950: bad password
 ```
 
-Make a hash with any tool your libc's `crypt(3)` understands. `$6$` (SHA-512) works on every Linux; `$y$` (yescrypt) and `$2b$` (bcrypt) need libxcrypt, which current Debian, Ubuntu and Fedora have. On macOS the server accepts a hashed password at start, but the system `crypt(3)` knows none of these formats, so it never matches: use plain passwords there. Windows has no `crypt(3)`, and the server refuses a hashed password at start.
+Make a hash with any tool your libc's `crypt(3)` understands. `$6$` (SHA-512) works on every Linux; `$y$` (yescrypt) and `$2b$` (bcrypt) need libxcrypt, which current Debian, Ubuntu and Fedora have. On macOS the system `crypt(3)` knows only the traditional DES form and none of these `$id$` formats, so the server refuses a `$5$`, `$6$`, `$y$` or `$2b$` password at start: use plain passwords there. Windows has no `crypt(3)`, and the server refuses any hashed password at start.
 
 ```
 $ openssl passwd -6 'correct-horse'
@@ -272,13 +279,13 @@ Twisp terminal streams run the client's command line on a pseudo-terminal as the
 2. The connection is Wisp v2.
 3. The client logged in with a configured `password-user`.
 
-The server refuses to start with `enable-twisp` unless `enable-v2` is on and a `password-user` exists, and refuses it on Windows. A terminal CONNECT that fails the gate is closed `0x48`; while `enable-twisp` is on that is also a `twispNoAuth` event (40 points, so two of them reach THROTTLE and three reach STRICT). Every terminal that opens is logged with the program it ran:
+The server refuses to start with `enable-twisp` unless `enable-v2` is on and a `password-user` exists, and refuses it on Windows. A terminal CONNECT that fails the gate is closed `0x48`; while `enable-twisp` is on that is also a `twispNoAuth` event (40 points, so two of them reach THROTTLE and three reach STRICT). Past the gate, a terminal CONNECT counts against `max-connects-per-source-per-second` like a TCP or UDP one (`0x49` and a `burstRate` event past it). Its command line, carried where a host name would be, may be up to 4096 bytes with no NUL, and is split as a shell would into at most 64 arguments; the host rules (255 bytes, the allowed characters) do not apply to it. Every terminal that opens is logged with the program it ran:
 
 ```
 [info] twisp: <peer>: stream 1 exec bash (pid 12345)
 ```
 
-Leave it off unless you need a shell through the relay. Twisp CONNECTs are not counted against `max-connects-per-source-per-second`.
+Leave it off unless you need a shell through the relay.
 
 ## The systemd sandbox
 

@@ -321,7 +321,7 @@ stops with `stream closed: <reason>`. Both exit 1.
 | `--streams N` | 1 | With `--bench`: streams at once, 1 to 1024. |
 | `--upload` | off | With `--bench`: send to a sink. |
 | `--download` | off | With `--bench`: read from a source. |
-| `--credit BYTES` | off | v2: stream credit with this initial window per stream. |
+| `--credit BYTES` | off | v2: stream credit with this initial window per stream; under 16384 counts as 16384. |
 | `--upload-credit` | off | v2: count uploads in bytes against the server's grants. |
 | `--read-rate BPS` | off | Read no faster than `BPS` bytes a second. |
 | `--pin HASH` | none | WebTransport: the certificate's SHA-256. |
@@ -353,10 +353,10 @@ libraries from `build/release/`, in this order:
 R=path/to/holyWisp/build/release
 cc -O2 -I path/to/holyWisp/include -o fetch fetch.c \
   $R/libholywisp-client.a $R/libhw_wt.a $R/libhw_quic.a $R/libhw_quic_wire.a $R/libhw_tls.a \
-  $R/libhw_crypto_asym.a $R/libhw_crypto_sym.a $R/libholywisp.a -lpthread -lcrypt -lutil
+  $R/libhw_crypto_asym.a $R/libhw_crypto_sym.a $R/libholywisp.a -lpthread -lutil
 ```
 
-On macOS drop `-lcrypt -lutil`. The CMake target `holywisp-client` links the same libraries, but
+The client library does not need libcrypt (only the server checks password hashes). On macOS drop `-lutil`. The CMake target `holywisp-client` links the same libraries, but
 it also passes the project's warning flags and `-Werror` (the `hw_flags` interface target in
 `CMakeLists.txt`) to everything that links it, so a program outside the tree is simpler to link by
 hand as above.
@@ -431,7 +431,7 @@ int main(void) {
 | `server_name` | NULL | WebTransport: SNI and `:authority` host when `host` is only where to connect. |
 | `wt_server_stream` | 0 | WebTransport v2: offer `wisp-v2-server-stream`. |
 | `wt_lanes` | 0 | WebTransport v2: up to this many lanes, 16 at most; 0 or 1 is lane 0 alone. |
-| `credit_window` | 0 | Stream credit with this initial window in bytes (16384 at least, as the server takes it). |
+| `credit_window` | 0 | Stream credit with this initial window in bytes; a window under 16384 counts as 16384, on both ends. |
 | `credit_manual` | 0 | With `credit_window`: the library grants nothing itself; the caller calls `hw_client_credit`. |
 | `upload_credit` | 0 | Name upload credit (`0xE4`) when the server offers it. |
 | `wt_udp_buffer` | 0 (4 MiB) | WebTransport: UDP socket buffers. |
@@ -442,7 +442,7 @@ int main(void) {
 | --- | --- |
 | `hw_client_connect(o, err, cap)` | A client, or NULL with a printable ASCII message in `err`. Connects, upgrades and completes the Wisp handshake. |
 | `hw_client_free(c)` | Closes and frees. |
-| `hw_client_open(c, type, host, port, &id)` | 0 with the stream id; `HW_ERR_INVALID` for an empty host or one over 255 bytes; `HW_ERR_TOOBIG` when the server's stream limit is reached (nothing is sent). |
+| `hw_client_open(c, type, host, port, &id)` | 0 with the stream id; `HW_ERR_INVALID` for an empty host or one over 255 bytes (a `HW_STREAM_TERM` command line may have 4096); `HW_ERR_TOOBIG` when the server's stream limit is reached (nothing is sent). |
 | `hw_client_send(c, id, data, len)` | Sends one DATA packet, waiting up to `timeout_ms` for a CONTINUE (or upload credit grant) when the window is spent. 0; `HW_ERR_TIMEOUT` with nothing sent, the client intact; `HW_ERR_CLOSED`; `HW_ERR_TOOBIG` when the queue filled during the wait, which closes the client. |
 | `hw_client_try_send(c, id, data, len)` | The same without waiting: `HW_ERR_AGAIN` with nothing sent when the window is spent, the WebTransport send queue is full, or an earlier frame is still partly unsent. |
 | `hw_client_unsent(c)`, `hw_client_flush(c)` | Bytes of a frame `try_send` began that the socket has not taken; write more of them (0, `HW_ERR_AGAIN`, `HW_ERR_CLOSED`). |
