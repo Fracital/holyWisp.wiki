@@ -27,6 +27,8 @@ These pages are for people who run holyWisp or build a client against it. The so
 | Send streams through an upstream proxy or WARP tunnels, or change DNS | [Proxies and WARP](Proxies-and-WARP) |
 | Embed it in a Node.js app or a Vite dev server | [Node package](Node-package) |
 | Monitor it with `/health`, `/stats` and the log | [Stats and monitoring](Stats-and-monitoring) |
+| Alarm on a stuck worker, read a crash report, restart without dropping tunnels, size its memory | [Running in production](Running-in-production) |
+| See what changed in a release, and what to check before upgrading | [CHANGELOG.md](https://github.com/Fracital/holyWisp/blob/master/CHANGELOG.md) |
 | Write or debug a Wisp client | [Protocol](Protocol) |
 | Use the command-line client, the C library or the benchmarks | [Client and benchmarks](Client-and-benchmarks) |
 | Find out why an upgrade, a stream or a start failed | [Troubleshooting](Troubleshooting) |

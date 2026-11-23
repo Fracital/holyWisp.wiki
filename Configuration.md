@@ -164,6 +164,8 @@ The groups follow `holywisp --help`. "Repeatable" keys build a list, one entry p
 | `listen-backlog` | `1024` | 1 to 65535 | Length of each listener's accept queue |
 | `log-level` | `info` | `debug`, `info`, `warn` (or `warning`), `error`, `none` | Least severe level written to stderr. See [Stats-and-monitoring](Stats-and-monitoring#logging) |
 | `stop-on-stdin-eof` | off | boolean | Shut down when stdin reaches end of file. See [above](#stop-on-stdin-eof) |
+| `drain-timeout-s` | `0` | 0 to 3600 | On the first SIGTERM or SIGINT, drain instead of stopping: close the listeners at once, close connections with no stream open once their client is a second quiet (1001), let the rest finish, and stop when none is left or after this many seconds. A second signal stops at once. 0 stops at once; Windows always does. See [Running in production](Running-in-production#restarting-without-dropping-tunnels-drain-timeout-s) |
+| `worker-watchdog-s` | `0` (packaged config: `60`) | 0, or 2 to 3600 | When a worker's event loop has not come round for this long, send that thread SIGABRT, so the process ends with its crash report and `Restart=on-failure` starts it again. 0 is off. See [Running in production](Running-in-production#a-stuck-worker-worker-watchdog-s) |
 
 ### What clients may reach
 

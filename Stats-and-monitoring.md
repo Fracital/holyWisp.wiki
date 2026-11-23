@@ -235,6 +235,8 @@ Most numbers are counters: they start at 0 when the process starts and only go u
 - `webTransport.sessions.active`, `webTransport.handshakes`
 - `relayPipes`
 - everything in `warpState`
+- in each `workers` entry: `connections`, `streams`, `queuedBytes`, `loopAgeMs` (its `bytesIn` and `bytesOut` are counters)
+- everything in `liveness`, `drain` and `memory`
 
 Fields are only ever added in new versions, never renamed or moved, so a poller that reads fields by name keeps working across upgrades.
 
@@ -372,6 +374,47 @@ and with a fresh state file listing one IPv4 tunnel:
 
 [Proxies-and-WARP](Proxies-and-WARP) explains the state file.
 
+### Workers and liveness
+
+New in 0.5.4. The server is one process with one event loop per worker thread, and every `/stats` reply describes all of them, whichever worker answers it. From a two-worker server on loopback with `worker-watchdog-s = 60` and `drain-timeout-s = 10`, the histogram arrays on one line:
+
+```json
+"workers": [
+  {
+    "index": 0, "state": "running", "connections": 1, "streams": 0,
+    "bytesIn": 0, "bytesOut": 0, "queuedBytes": 0, "loopAgeMs": 15,
+    "loopLag": { "count": 1, "sumUs": 1000, "buckets": [1,0,0,0,0,0,0,0,0,0,0,0,0,0] }
+  },
+  {
+    "index": 1, "state": "running", "connections": 0, "streams": 0,
+    "bytesIn": 0, "bytesOut": 0, "queuedBytes": 0, "loopAgeMs": 12,
+    "loopLag": { "count": 1, "sumUs": 4000, "buckets": [0,0,1,0,0,0,0,0,0,0,0,0,0,0] }
+  }
+],
+"liveness": { "workerLoopAgeMaxMs": 15, "maintenanceAgeMs": 15, "watchdogSeconds": 60 },
+"drain": { "draining": false, "leftMs": null, "timeoutSeconds": 10 },
+"memory": { "cgroupBytes": 38701268992, "cgroupMaxBytes": null, "serverQueueMax": 4294967296 }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `workers[i].state` | `starting`, `running`, `draining`, `drained` or `stopped` |
+| `workers[i].connections`, `.streams` | What the worker holds now. A new connection goes to the worker with the fewest, so these stay level |
+| `workers[i].bytesIn`, `.bytesOut` | Counters, as `bytes.in` and `bytes.out` but for this worker |
+| `workers[i].queuedBytes` | Bytes its connections hold queued, toward their clients and toward their remotes |
+| `workers[i].loopAgeMs` | Milliseconds since the worker's heartbeat, a timer due every 500 ms, last ran. A busy worker stays on time; one stuck in a callback stops it, and the age grows from then on |
+| `workers[i].loopLag` | Histogram (bounds in `timing.boundsMs`) of how late each heartbeat ran: how long the loop was busy with something else first |
+| `liveness.workerLoopAgeMaxMs` | The stalest worker's `loopAgeMs`: the one number for a probe |
+| `liveness.maintenanceAgeMs` | Age of the maintenance thread's last round (evictions, reputation saves, file reloads), due once a second; `null` when it is not running |
+| `liveness.watchdogSeconds` | `worker-watchdog-s`, 0 when off |
+| `drain.draining`, `.leftMs`, `.timeoutSeconds` | Whether a drain is under way, how long it has left (`null` when not draining) and `drain-timeout-s` |
+| `memory.cgroupBytes`, `.cgroupMaxBytes` | What the process's cgroup is charged, and the tightest `memory.max` over it (`null` when none, or not Linux with cgroup v2). Under systemd that is the unit's own cgroup; run from a shell, the login session's, as above |
+| `memory.serverQueueMax` | The `server-queue-max` in force, after the server held it to half of `memory.max` |
+
+`perWorkerMin` and `perWorkerMax` under `connections` remain, for pollers that read them.
+
+[Running in production](Running-in-production) is how these fit together with the watchdog, crash reports and the drain.
+
 ### What to alert on
 
 | Check | Why |
@@ -384,6 +427,11 @@ and with a fresh state file listing one IPv4 tunnel:
 | `queueBudget.pauses` rising | Connections are pausing for the server-wide queue budget: memory pressure from slow clients or remotes |
 | `failed.unreachable` or `failed.noResponse` share of `streams.total` rising | DNS, the uplink or the proxy is failing |
 | `relayPipes` high, or `accept` warnings in the log | File descriptors are running out; see [Troubleshooting](Troubleshooting) |
+| `liveness.workerLoopAgeMaxMs` above 5000 | A worker's loop is stuck: its clients hang while `/health` from the others still answers. `workers[].loopAgeMs` says which. With `worker-watchdog-s` the process crashes with that thread's report and restarts |
+| counts in `workers[].loopLag` buckets from 100 ms up | A worker stalls now and then, before it shows as an age |
+| `liveness.maintenanceAgeMs` above 5000 | Evictions, reputation saves and file reloads have stopped |
+| `memory.cgroupBytes` above 80% of `memory.cgroupMaxBytes` | The kernel's OOM killer is close; see [Running in production](Running-in-production#memory-sizing-the-unit) |
+| one entry of `workers[].connections` far from the rest | Placement is not levelling connections |
 
 A poller that keeps state can be a few lines of shell. This one prints the streams opened and the bytes relayed in the last minute:
 

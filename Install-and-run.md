@@ -111,6 +111,8 @@ holywisp: configuration refused: tcp-warp needs udp-warp-marks and udp-warp-stat
 
 Run it before every restart. With `--check-config`, a file or option it cannot parse at all (a missing file, an unknown key) also exits 1; a start without it exits 2 for those and adds `try 'holywisp --help'`.
 
+A restart stops the server at once and drops every open tunnel, unless `drain-timeout-s` is set: then `systemctl restart` lets the old process finish its streams for up to that long first, and new clients are refused meanwhile. [Running in production](Running-in-production#restarting-without-dropping-tunnels-drain-timeout-s) has that, and a two-unit pattern that leaves no gap.
+
 The config is read once at start. There is no reload: the unit has no `ExecReload`, so `systemctl reload holywisp` is refused, and a SIGHUP would stop the server. Two things change without a restart:
 
 - the log level: `sudo systemctl kill -s USR1 holywisp` makes it one level more verbose, `-s USR2` one level less (never quieter than `error`); no client is dropped;
@@ -132,7 +134,8 @@ The server parses bytes from anyone and opens sockets to hosts that clients choo
 | --- | --- |
 | `User=wisp`, `Group=wisp` | runs as the unprivileged `wisp` account |
 | `ExecStart=/usr/bin/holywisp --config /etc/holywisp/holywisp.conf` | the config path is fixed here |
-| `Type=exec`, `Restart=on-failure`, `RestartSec=2s` | a crash is restarted after 2 s; a clean exit is not |
+| `Type=exec`, `Restart=on-failure`, `RestartSec=2s` | a crash is restarted after 2 s; a clean exit is not. A process that is alive but stuck is not a failure to systemd: the packaged config's `worker-watchdog-s = 60` turns one into a crash ([Running in production](Running-in-production#a-stuck-worker-worker-watchdog-s)) |
+| `TimeoutStopSec=90s` | how long systemd waits for the process to exit before SIGKILL; keep it above `drain-timeout-s` |
 | `LimitNOFILE=262144` | each stream costs a socket, and a bulk TCP stream a pipe (two more descriptors); raise this for very many streams |
 | `MemoryMax=1G`, `TasksMax=512` | the cgroup's memory and task caps (see the note below) |
 | `NoNewPrivileges=yes`, `CapabilityBoundingSet=` (empty), `AmbientCapabilities=` (empty) | no capabilities at all, and nothing the process runs can gain any |
@@ -150,7 +153,7 @@ What follows from it:
 - `udp-warp-marks` needs `CAP_NET_ADMIN`, added the same way. Without it the server starts anyway, logs an ERROR and sends UDP unmarked ([Proxies and WARP](Proxies-and-WARP)).
 - Twisp terminal streams work inside the sandbox: `@system-service` has the calls a pseudo-terminal needs, and whatever the shell runs inherits the same restrictions. Twisp is off unless you turn it on ([Security and limits](Security-and-limits)).
 
-The unit caps memory at 1 GiB (`MemoryMax=1G`), and the packaged config sets `server-queue-max` to 512 MiB and `server-queue-max-per-ip` to 128 MiB, so the queue budget pauses clients before the cgroup is full. The other half of the cap is for what the budget does not count: read buffers, relay pipes and the kernel's socket buffers, which are charged to the same cgroup. If the kernel does kill the server inside it, systemd restarts it 2 s later and every connection is lost. To give a busy relay more, raise the two together in a drop-in (`sudo systemctl edit holywisp`, for example `MemoryMax=4G` with a 2 GiB `server-queue-max`). The binary's own default for `server-queue-max` is 4 GiB.
+The unit caps memory at 1 GiB (`MemoryMax=1G`), and the packaged config sets `server-queue-max` to 512 MiB and `server-queue-max-per-ip` to 128 MiB, so the queue budget pauses clients before the cgroup is full. The other half of the cap is for what the budget does not count: read buffers, relay pipes and the kernel's socket buffers, which are charged to the same cgroup. If the kernel does kill the server inside it, systemd restarts it 2 s later and every connection is lost. To give a busy relay more, raise the two together in a drop-in (`sudo systemctl edit holywisp`, for example `MemoryMax=4G` with a 2 GiB `server-queue-max`). The binary's own default for `server-queue-max` is 4 GiB. Since 0.5.4 the server reads the tightest `memory.max` over its cgroup at start and holds `server-queue-max` to half of it whatever the config says, and logs that it did. [Running in production](Running-in-production#memory-sizing-the-unit) has what the other half goes to and how to size the unit from `/stats`.
 
 A drop-in for a privileged port and more memory:
 
@@ -211,7 +214,7 @@ A second `holywisp` on an address and port that another one holds fails to start
 
 `.rpm`: `sudo dnf upgrade ./holywisp-<new>.fc41.x86_64.rpm` or the URL. An edited config is kept and the new packaged one is written beside it as `holywisp.conf.rpmnew`; the service is restarted after the upgrade.
 
-Compare your config with the new `deploy/holywisp.conf` (or the `.rpmnew`) for keys that are new, and run `--check-config` before the restart.
+Compare your config with the new `deploy/holywisp.conf` (or the `.rpmnew`) for keys that are new, and run `--check-config` before the restart. Each release's notes, and [CHANGELOG.md](https://github.com/Fracital/holyWisp/blob/master/CHANGELOG.md), have a "Check before upgrading" list of what a working setup could trip over.
 
 Until `0.5.3-2` the server package also carried `holywisp-client`. From `0.5.3-2` on the client is its own package (`Replaces: holywisp (<< 0.5.3-2)` in the `.deb`, `Conflicts: holywisp < 0.5.3-2` in the `.rpm`). Installing `holywisp-client` never removes a server; upgrade both to keep both.
 

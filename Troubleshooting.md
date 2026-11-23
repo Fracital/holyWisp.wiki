@@ -226,6 +226,16 @@ ss -lunp 'sport = :6001'      # UDP, for WebTransport
 
 The packaged unit caps the process at `MemoryMax=1G`. The packaged config keeps `server-queue-max` at 512 MiB under it, but a config that raises the budget toward the cap, or one copied from elsewhere with the binary's 4 GiB default, lets the kernel end the process inside its cgroup (the journal shows an `oom-kill` for `holywisp.service`) before the budget pauses anyone, and systemd restarts it after 2 s. Keep `server-queue-max` at about half of `MemoryMax`, or raise both with `sudo systemctl edit holywisp`.
 
+Since 0.5.4 the server holds the budget to half of the cap itself, and says so at start when it lowers it (`server-queue-max 4096 MiB capped to 512 MiB: half of this cgroup's memory.max (1024 MiB), ...`), so a kill comes only from memory the budget does not count. `memory.cgroupBytes` in `/stats` shows the charge; see [Running in production](Running-in-production#memory-sizing-the-unit) for sizing.
+
+## The server crashed
+
+From 0.5.4 a crash on Linux leaves a report in the journal (`journalctl -u holywisp`), a few lines starting `crash:`. The first names the signal, the thread (`hw-worker-3`, `hw-maint`, `hw-resolver`, ...) and what the address looks like: `a null pointer or one near it`, `at this thread's stack guard: the stack ran over`, any other address (a bad pointer), or `sent by pid N` (another process sent it; `(this process)` is the watchdog). The last line is an `addr2line` command: run it on the same binary to name the functions. [Running in production](Running-in-production#crash-reports) has an example. Include the whole report in an issue. A static musl build (the npm package on Linux) reports no frames; macOS and Windows have no report.
+
+## A worker is stuck
+
+Some clients hang while others, and `/health`, still work: one worker's loop is blocked, and the clients on it wait. `/stats` shows it: that worker's `loopAgeMs` grows and `liveness.workerLoopAgeMaxMs` with it. With `worker-watchdog-s` set (60 in the packaged config) the process ends with that thread's crash report and systemd restarts it; without, restart it yourself and report it, since no loop is meant to block.
+
 ## Windows and macOS
 
 Both are development ports. On Windows a config with `enable-twisp` or a `$` hashed password is refused at start, and the server stops when its stdin closes (`stop-on-stdin-eof`) instead of on SIGTERM. On macOS a `$5$`, `$6$`, `$y$` or `$2b$` hashed password is refused at start, because the system `crypt(3)` knows only DES: use a plain password there. Both copy bulk downloads where Linux splices, so do not benchmark or deploy on them. The full comparison is under [Platforms](Install-and-run#platforms) on Install and run.
